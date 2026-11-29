@@ -23,6 +23,7 @@ ARM_MATH_SOURCES := $(wildcard $(LIB)/ARM_math/*.c)
 TEST_SOURCES := test_regression.cpp $(LIB)/Output_Formatter/ascii_support.cpp \
                 $(LIB)/Persistent_Data/CRC16_table.cpp $(LIB)/Persistent_Data/CRC32_software.cpp \
                 $(LIB)/Persistent_Data/flexible_log_file.cpp
+TEST_C_SOURCES := $(LIB)/INSLIB/magnetic_model.c
 
 # language standards and flags as in sw_sensor's release builds (see its README, "Release toolchain")
 CXXSTD   := -std=gnu++14 -fno-exceptions -fno-rtti
@@ -37,14 +38,16 @@ QEMU          := qemu-system-arm -M mps2-an386 -nographic -semihosting-config en
 
 host:
 	mkdir -p $(BUILD)
-	$(CXX) $(CXXSTD) -O2 -Wall -DDEVELOPMENT_ADDITIONS=1 $(DEFINES) $(INCLUDES) $(TEST_SOURCES) -lm -o $(BUILD)/test_host
+	$(CC) $(CSTD) -O2 -Wall $(INCLUDES) -c $(TEST_C_SOURCES) -o $(BUILD)/magnetic_model_host.o
+	$(CXX) $(CXXSTD) -O2 -Wall -DDEVELOPMENT_ADDITIONS=1 $(DEFINES) $(INCLUDES) $(TEST_SOURCES) $(BUILD)/magnetic_model_host.o -lm -o $(BUILD)/test_host
 	$(BUILD)/test_host
 
 target:
 	mkdir -p $(BUILD)
 	$(TARGET_PREFIX)gcc $(TARGET_FLAGS) -O2 $(CSTD) -c target/startup.c -o $(BUILD)/startup.o
+	$(TARGET_PREFIX)gcc $(TARGET_FLAGS) $(OPT) $(CSTD) -Wall $(INCLUDES) -c $(TEST_C_SOURCES) -o $(BUILD)/magnetic_model$(OPT).o
 	$(TARGET_PREFIX)g++ $(TARGET_FLAGS) $(OPT) $(CXXSTD) -Wall $(DEFINES) $(INCLUDES) --specs=rdimon.specs \
-	  -T target/mps2_an386.ld -Wl,--no-warn-rwx-segments $(TEST_SOURCES) $(BUILD)/startup.o -lm -o $(BUILD)/test_target$(OPT).elf
+	  -T target/mps2_an386.ld -Wl,--no-warn-rwx-segments $(TEST_SOURCES) $(BUILD)/magnetic_model$(OPT).o $(BUILD)/startup.o -lm -o $(BUILD)/test_target$(OPT).elf
 	timeout 600 $(QEMU) -kernel $(BUILD)/test_target$(OPT).elf
 
 target-compile:

@@ -16,6 +16,9 @@
 #include "abstract_EEPROM_storage.h"
 #include "flexible_log_file.h"
 #include "CRC32.h"
+#include "magnetic_model.h"
+#include "wmm_test_vectors.h" // INSLIB's own reference values
+#include "wmm_reference.h"   // WMM2025 at soaring sites, see tools/make_wmm_reference.py
 
 // ---- environment stubs --------------------------------------------------
 EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> permanent_data_file;
@@ -87,6 +90,46 @@ static void test_crc32( void)
   CRC32 crc;
   crc.update( 0x12345678);
   check( crc.get_value() == 0xDF8A8A2B, "CRC32: STM32 reference value");
+}
+
+// difference of two angles in degrees, wrapped into -180..+180
+static float angle_difference( float a, float b)
+{
+  float d = fmodf( a - b, 360.0f);
+  if( d > 180.0f)
+    d -= 360.0f;
+  if( d < -180.0f)
+    d += 360.0f;
+  return d;
+}
+
+static void test_magnetic_model( void)
+{
+  char what[100];
+
+  // the look-up table against INSLIB's own test vectors, with their documented tolerance
+  for( int i = 0; i < WMM_TEST_VECTOR_COUNT; ++i)
+    {
+      const wmm_test_vector_t & v = WMM_TEST_VECTORS[i];
+      snprintf( what, sizeof what, "magnetic model: test vector %d declination", i);
+      check( fabsf( angle_difference( magnetic_declination_deg( v.lat, v.lon, v.year), v.expected_decl)) < 0.6f, what);
+    }
+
+  // soaring sites against the full WMM2025: declination from the 5 degree grid,
+  // inclination from the coarser 15 degree grid without secular variation
+  for( const wmm_reference_t & r : WMM_REFERENCE)
+    {
+      snprintf( what, sizeof what, "magnetic model: %s declination", r.name);
+      check( fabsf( angle_difference( magnetic_declination_deg( r.lat, r.lon, r.year), r.declination)) < 0.5f, what);
+      snprintf( what, sizeof what, "magnetic model: %s inclination", r.name);
+      check( fabsf( magnetic_inclination_deg( r.lat, r.lon) - r.inclination) < 3.0f, what);
+      snprintf( what, sizeof what, "magnetic model: %s heading reference valid", r.name);
+      check( magnetic_heading_reference_valid( r.lat, r.lon), what);
+    }
+
+  // close to the dip poles (WMM2025, inclination beyond +-89.5 degrees) the horizontal field vanishes
+  check( ! magnetic_heading_reference_valid(  85.0f, 145.0f), "magnetic model: no heading reference at the north dip pole");
+  check( ! magnetic_heading_reference_valid( -64.5f, 135.5f), "magnetic model: no heading reference at the south dip pole");
 }
 
 static void test_log_record_headers( void)
@@ -169,6 +212,7 @@ int main( void)
   test_quaternion();
   test_least_square_fit();
   test_ascii_formatting();
+  test_magnetic_model();
 
   printf( "%u checks, %u failed\n", checks, failures);
   return failures == 0 ? 0 : 1;
