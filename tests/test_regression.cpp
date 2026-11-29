@@ -84,17 +84,25 @@ static void test_log_record_headers( void)
 {
   test_log_file_t log;
   uint32_t data[3] = { 1, 2, 3 };
+
+  // format version 1: CRC16 over the record header only
   log_words = 0;
   log.append_record( (flexible_log_file_record_type)7, data, 3);
-  check( flexible_log_file_t::verify_record_get_size( log_buffer[0]) == 3, "log: record size");
-  check( flexible_log_file_t::verify_record_get_size( log_buffer[0] ^ 0x00010000) == 0, "log: corrupted CRC rejected");
+  check( log_words == 4, "log v1: header + data written");
+  check( flexible_log_file_t::verify_record_get_size( log_buffer) == 3, "log v1: record size");
+  log_buffer[0] ^= 0x00010000;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer) == 0, "log v1: corrupted CRC rejected");
 
-  static uint32_t long_data[300]; // more than 254 words -> extended record
+  // format version 2: CRC32 over header and data, folded to 16 bits
   log_words = 0;
-  log.append_record( EEPROM_FILE, long_data, 300);
-  check( flexible_log_file_t::verify_record_get_size( log_buffer[0]) == 255, "log: extended record marker");
-  check( flexible_log_file_t::verify_extended_record_get_size( log_buffer[0], log_buffer[1], log_buffer[2]) == 300, "log: extended record size");
-  check( log_buffer[1] == EEPROM_FILE, "log: extended record id");
+  log.append_record( EEPROM_FILE, data, 3, 2);
+  check( (log_buffer[0] & 0xff) == EEPROM_FILE, "log v2: record id");
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 3, "log v2: record size");
+  log_buffer[2] ^= 1;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 0, "log v2: corrupted data rejected");
+  log_buffer[2] ^= 1;
+  log_buffer[0] ^= 0x00010000;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 0, "log v2: corrupted CRC rejected");
 }
 
 static void test_quaternion( void)
