@@ -81,6 +81,40 @@ static void test_eeprom_file_system( void)
   check( corrupted.retrieve_data( ACCELEROMETER_CALIBRATION, 6, read_back), "EEPROM: newer entry still valid after corrupting an older one");
 }
 
+// EEPROM node word: id | size << 8 | data << 16 (size in words, including the node)
+static uint32_t eeprom_node( unsigned id, unsigned size)
+{
+  return id | (size << 8);
+}
+
+static void test_eeprom_malformed_nodes( void)
+{
+  // the area is 16 words; the words behind it are not part of it
+  static uint32_t storage[24];
+  const unsigned id = ACCELEROMETER_CALIBRATION;
+
+  // node with size 0: the scan used to loop forever on it during boot
+  memset( storage, 0xff, sizeof storage);
+  storage[0] = eeprom_node( id, 0);
+  EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> size_zero;
+  check( ! size_zero.set_memory_to_existing_data( storage, storage + 16), "EEPROM: node with size 0 reported as inconsistent");
+
+  // completely filled area: the free space is at its end, not behind it
+  memset( storage, 0xff, sizeof storage);
+  for( unsigned i = 0; i < 17; ++i) // one more node behind the area
+    storage[i] = eeprom_node( id, 1);
+  EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> full;
+  full.set_memory_to_existing_data( storage, storage + 16);
+  check( full.get_remaining_space_words() == 0, "EEPROM: full area has no free space left");
+
+  // node reaching beyond the area: not registered, area reported as inconsistent
+  memset( storage, 0xff, sizeof storage);
+  storage[0] = eeprom_node( id, 20);
+  EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> too_long;
+  check( ! too_long.set_memory_to_existing_data( storage, storage + 16), "EEPROM: node beyond the area reported as inconsistent");
+  check( too_long.find_datum( id) == 0, "EEPROM: node beyond the area not registered");
+}
+
 static void test_log_record_headers( void)
 {
   test_log_file_t log;
@@ -220,6 +254,7 @@ static void test_microphone_analysis( void)
 int main( void)
 {
   test_eeprom_file_system();
+  test_eeprom_malformed_nodes();
   test_log_record_headers();
   test_quaternion();
   test_least_square_fit();
