@@ -113,6 +113,13 @@ static void test_log_record_headers( void)
   log_buffer[2] ^= 1;
   log_buffer[0] ^= 0x00010000;
   check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 0, "log v2: corrupted CRC rejected");
+
+  // size field 0 (corrupted header): rejected before the size is used.
+  // 0x5E9B is the CRC16 that matches this header in format version 1.
+  log_buffer[0] = 0x5E9B000B;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer) == 0, "log v1: size 0 rejected despite matching CRC");
+  log_buffer[0] = 0x0000000B; // previously the CRC32 ran over 0xFFFFFFFF words here
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 0, "log v2: size 0 rejected");
 }
 
 static void test_quaternion( void)
