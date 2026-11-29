@@ -67,7 +67,7 @@ public:
 	 GNSS_negative_altitude( ZERO),
 	 GNSS_fix_type( 0),
 	 GNSS_type(GNSS_TYPE_NOT_DEFINED),
-	 vario_integrator( FAST_SAMPLING_TIME / configuration( VARIO_INT_TC) ),
+	 vario_integrator( SLOW_SAMPLING_TIME / configuration( VARIO_INT_TC) ),
 	 TAS_averager(1.0f / 1.0f / 100.0f),
 	 IAS_averager(1.0f / 1.0f / 100.0f)
   {};
@@ -75,7 +75,7 @@ public:
   void tune(void)
   {
     variometer.tune();
-    vario_integrator.tune( FAST_SAMPLING_TIME / configuration( VARIO_INT_TC) );
+    vario_integrator.tune( SLOW_SAMPLING_TIME / configuration( VARIO_INT_TC) );
     user_wind_observer.tune();
     ahrs.tune();
 #if DEVELOPMENT_ADDITIONS
@@ -111,22 +111,20 @@ public:
 
   bool get_speed_accuracy_bad_status(void)
   {
-    if (GNSS_type == GNSS_M9N)
+    switch( GNSS_type)
     {
-	if (GNSS_speed_accuracy > MAX_VELOCITY_ERROR_GNSS_M9N)
-	  return true;
+      case GNSS_M9N:
+      {
+	  return(GNSS_speed_accuracy > MAX_VELOCITY_ERROR_GNSS_M9N);
+      }
+      case GNSS_F9P_F9H:
+      case GNSS_F9P_F9P:
+      case GNSS_X20D:
+      {
+	  return (GNSS_speed_accuracy > MAX_VELOCITY_ERROR_GNSS_F9X);
+      }
+      default:
 	return false;
-    }
-    else if ((GNSS_type == GNSS_F9P_F9H) || (GNSS_type == GNSS_F9P_F9P))
-    {
-	if (GNSS_speed_accuracy > MAX_VELOCITY_ERROR_GNSS_F9X)
-	  return true;
-	return false;
-    }
-    else
-    {
-//	ASSERT(0); // error-tolerant for now, todo fixme
-	return true;
     }
   }
 
@@ -135,6 +133,27 @@ public:
     if (ahrs.getMagneticDisturbance() > MAGNETIC_DISTURBANCE_LIMIT)
 	return true;
     return false;
+  }
+
+  //! momentary sensor health, without delay or flight-state gating
+  bool get_system_error_condition( bool GNSS_available)
+  {
+    if( ! GNSS_available) // GNSS_fix_type and speed accuracy are stale then
+      return true;
+
+    if( get_speed_accuracy_bad_status())
+      return true;
+
+    if( GNSS_type == GNSS_M9N)
+      return get_magnetic_disturbance_bad_status();
+
+    // D-GNSS: heading comes from GNSS, the magnetometer is not essential
+    return GNSS_fix_type != (SAT_FIX | SAT_HEADING);
+  }
+
+  bool is_airborne( void)
+  {
+    return airborne_detector.is_airborne();
   }
 
   float get_GNSS_speed( void) const
@@ -163,7 +182,7 @@ public:
   {
     ahrs.attitude_setup(acc, mag);
 #if DEVELOPMENT_ADDITIONS
-//    ahrs_magnetic.attitude_setup(acc, mag); // todo patch
+    ahrs_magnetic.attitude_setup(acc, mag);
 #endif
   }
   void set_from_euler ( float r, float n, float y)
@@ -299,7 +318,7 @@ private:
   unsigned	GNSS_fix_type;
   GNSS_configration_t GNSS_type;
 
-  soaring_flight_averager< float, false, false> vario_integrator;
+  soaring_flight_averager< float, false> vario_integrator;
   pt2<float,float> TAS_averager;
   pt2<float,float> IAS_averager;
 };

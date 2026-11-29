@@ -127,7 +127,7 @@ void format_RMC (const D_GNSS_coordinates_t &coordinates, float ground_speed, fl
   append_string( p, GPRMC);
   format_GNSS_timestamp( coordinates, p);
 
-  *p++ = coordinates.sat_fix_type != 0 ? 'A' : 'V';
+  *p++ = (coordinates.sat_fix_type & 1) != 0 ? 'A' : 'V';
   *p++ = ',';
 
   angle_format (coordinates.latitude, 'N', 'S', p, false);
@@ -172,7 +172,7 @@ void format_GGA( const D_GNSS_coordinates_t &coordinates, char * &p)
   angle_format (coordinates.longitude, 'E', 'W', p, true);
   *p++ = ',';
 
-  *p++ = coordinates.sat_fix_type  > 0 ? '1' : '0';
+  *p++ = (coordinates.sat_fix_type & 1) != 0 ? '1' : '0';
   *p++ = ',';
 
   *p++ = (coordinates.SATS_number) / 10 + '0';
@@ -339,12 +339,12 @@ void format_PLARS ( float value, parameter_type type, char * &p)
       to_ascii_n_decimals( value, 1, p);
       break;
     case BALLAST:  //BAL Ballast (fraction of water ballast 0.000 - 1.000)
-      CLIP( value, 0.0f, 1.0f);
+      value = CLIP( value, 0.0f, 1.0f);
       append_string( p, PLARS_BAL);
       to_ascii_n_decimals( value, 3, p);
       break;
     case BUGS:  //BUGS Bugs in % (0 - 50)
-      CLIP( value, 1.0f, 1.5f);
+      value = CLIP( value, 1.0f, 1.5f);
       value = (value - 1.0f) * 100.0f + 0.5f; // Scale CAN
       append_string( p, PLARS_BUGS);
       to_ascii_n_decimals( value, 2, p);

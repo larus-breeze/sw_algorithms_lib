@@ -71,6 +71,7 @@ public:
       accelerometer_gain(),
       QNH_offset(0.0f),
       magnetic_induction_update_counter(0),
+      system_error_counter(0),
       vector_average_organizer({ 0 }),
       vector_average_collection({ 0 }),
       fine_tune_sensor_attitude_in_progress( false),
@@ -105,13 +106,7 @@ public:
     float acc_calibration[6];
     bool acc_parameters_available = permanent_data_file.retrieve_data( ACCELEROMETER_CALIBRATION, 6, acc_calibration);
     if( acc_parameters_available)
-      {
-	for( unsigned i=0; i<3; ++i)
-	  {
-	    accelerometer_offset[i] = acc_calibration[2*i];
-	    accelerometer_gain[i] = acc_calibration[2*i + 1];
-	  }
-      }
+      set_acceleration_calibration( acc_calibration);
 
     setup_compass_calibrator_3d();
     navigator.tune();
@@ -130,7 +125,7 @@ public:
     if( induction_data.valid)
       navigator.update_magnetic_induction_data( induction_data.declination, induction_data.inclination);
 
-    navigator.set_earth_rotation( latitude * M_PI / 180.0);
+    navigator.set_earth_rotation( (float)latitude * M_PI_F / 180.0f);
   }
 
   //! attitude setup after getting the first set of acceleration an magnetic data
@@ -188,6 +183,26 @@ private:
   void update_sensor_orientation_data( const vector_average_collection_t & values);
   void fine_tune_sensor_orientation( const vector_average_collection_t & values);
 
+  //! apply accelerometer calibration: per axis bias / g and sensitivity
+  bool set_acceleration_calibration( const float calibration[6])
+  {
+    for( unsigned i=0; i<3; ++i)
+      {
+	float bias = calibration[2*i];
+	float sensitivity = calibration[2*i + 1];
+	if( ! ( ( bias > -MAX_ACCELERATION_BIAS) && ( bias < MAX_ACCELERATION_BIAS)
+	    && ( sensitivity > MIN_ACCELERATION_SENSITIVITY) && ( sensitivity < MAX_ACCELERATION_SENSITIVITY) ) )
+	  return false; // implausible (or NaN): keep present values
+      }
+
+    for( unsigned i=0; i<3; ++i)
+      {
+	accelerometer_offset[i] = calibration[2*i] * GRAVITY; // g -> m/s^2
+	accelerometer_gain[i] = ONE / calibration[2*i + 1];
+      }
+    return true;
+  }
+
   float3vector calibrate_acceleration( const float3vector &acc_readings)
   {
     // acceleration sensor calibration
@@ -215,8 +230,9 @@ private:
   float3vector accelerometer_gain;	//!< gain factor to be applied to the accelerometers
   float QNH_offset;   		//!< static pressure sensor offset
   unsigned magnetic_induction_update_counter; //!< timer for declination+inclination update
-  vector_average_organizer_t vector_average_organizer = { 0 };
-  vector_average_collection_t vector_average_collection = { 0 };
+  unsigned system_error_counter; //!< duration of the present in-flight error / 0.1s
+  vector_average_organizer_t vector_average_organizer;
+  vector_average_collection_t vector_average_collection;
   bool fine_tune_sensor_attitude_in_progress;
 
   unsigned acceleration_calibration_time_to_go;
