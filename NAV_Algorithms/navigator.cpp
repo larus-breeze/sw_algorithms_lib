@@ -62,8 +62,18 @@ void navigator_t::update_at_100Hz (
   heading_vector[EAST]  = ahrs.get_east  ();
   heading_vector[DOWN]  = ahrs.get_down  ();
 
-  internal_wind_observer.process_at_100_Hz( GNSS_velocity_3d - heading_vector * TAS);
-  user_wind_observer.process_at_100_Hz( GNSS_velocity_3d - heading_vector * TAS);
+  instant_wind = GNSS_velocity_3d - heading_vector * TAS;
+
+  internal_wind_observer.process_at_100_Hz( instant_wind);
+  user_wind_observer.process_at_100_Hz( instant_wind);
+
+  float3vector speed_compensator_wind = internal_wind_observer.get_speed_compensator_wind();
+
+#if INJECT_EXTERNAL_WIND
+  extern float3vector external_wind;
+  if( external_wind[NORTH] != 0)
+    speed_compensator_wind = external_wind;
+#endif
 
   variometer.update_at_100Hz (
       GNSS_velocity_3d,
@@ -72,7 +82,7 @@ void navigator_t::update_at_100Hz (
       GNSS_negative_altitude,
       atmosphere.get_negative_pressure_altitude(),
       IAS,
-      internal_wind_observer.get_speed_compensator_wind(),
+      speed_compensator_wind,
       (GNSS_fix_type != 0)
       );
 }
@@ -218,8 +228,13 @@ void navigator_t::report_data( state_vector_t &d)
     d.instant_wind		= internal_wind_observer.get_measurement();
     d.headwind 			= internal_wind_observer.get_headwind();
     d.crosswind			= internal_wind_observer.get_crosswind();
+#if 0
     d.inst_wind_corrected_N	= internal_wind_observer.get_corrected_wind()[NORTH];
     d.inst_wind_corrected_E	= internal_wind_observer.get_corrected_wind()[EAST];
+#else
+    d.inst_wind_corrected_N	= instant_wind[NORTH];
+    d.inst_wind_corrected_E	= instant_wind[EAST];
+#endif
     d.cross_acc_correction 	= ahrs_magnetic.get_cross_acc_correction();
     d.vario_wind_N		= internal_wind_observer.get_speed_compensator_wind()[NORTH];
     d.vario_wind_E		= internal_wind_observer.get_speed_compensator_wind()[EAST];

@@ -309,6 +309,7 @@ private:
   soaring_flight_averager< float, false> vario_integrator;
   pt2<float,float> 	TAS_averager;
   pt2<float,float> 	IAS_averager;
+  float3vector 		instant_wind;
 };
 
 #endif /* NAVIGATORT_H_ */
