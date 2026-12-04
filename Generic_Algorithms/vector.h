@@ -53,7 +53,7 @@ public:
 	// set from a real C array; the compiler checks the length.
 	void set(const datatype (&src)[size])
 	{
-	    std::copy(src, src + size, e);
+	    memcpy( e, src, size);
 	}
 
 	datatype scalar_multiply( const vector & right) const //!< scalar product
