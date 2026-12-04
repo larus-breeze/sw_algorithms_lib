@@ -50,6 +50,12 @@ public:
 	vector( const datatype *data);
 	vector( const vector & right);
 
+	// set from a real C array; the compiler checks the length.
+	void set(const datatype (&src)[size])
+	{
+	    std::copy(src, src + size, e);
+	}
+
 	datatype scalar_multiply( const vector & right) const //!< scalar product
 	{
 	    datatype retval = 0;
