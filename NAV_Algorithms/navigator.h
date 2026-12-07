@@ -37,6 +37,7 @@
 #include "airborne_detector.h"
 #include "wind_observer.h"
 #include "magnetic_model.h"
+#include "AHRS_ins_vel.h"
 
 //! organizes horizontal navigation, wind observation and variometer
 class navigator_t
@@ -47,7 +48,11 @@ public:
 	body_gyro(float3vector()),
 	ahrs (0.01f),
 #if DEVELOPMENT_ADDITIONS
+#if INS_VEL_2ND_AHRS
+	 ahrs_magnetic (),
+#else
 	 ahrs_magnetic (0.01f),
+#endif
 #endif
 	 atmosphere (101325.0f),
 	 variometer(),
@@ -71,6 +76,9 @@ public:
 	 vario_integrator( SLOW_SAMPLING_TIME / configuration( VARIO_INT_TC) ),
 	 TAS_averager(1.0f / 1.0f / 100.0f),
 	 IAS_averager(1.0f / 1.0f / 100.0f)
+#if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS
+	 , GNSS_velocity_new( false)
+#endif
   {};
 
   void tune(void)
@@ -170,7 +178,12 @@ public:
   {
     ahrs.attitude_setup(acc, mag);
 #if DEVELOPMENT_ADDITIONS
+#if INS_VEL_2ND_AHRS
+    eulerangle<ftype> e = ahrs.get_euler(); // start from the main AHRS' setup
+    ahrs_magnetic.set_from_euler( e.roll, e.pitch, e.yaw);
+#else
     ahrs_magnetic.attitude_setup(acc, mag);
+#endif
 #endif
   }
   void set_from_euler ( float r, float n, float y)
@@ -282,7 +295,11 @@ private:
   float3vector		body_gyro;
   AHRS_type		ahrs;
 #if DEVELOPMENT_ADDITIONS
+#if INS_VEL_2ND_AHRS
+  AHRS_ins_vel_t	ahrs_magnetic;
+#else
   AHRS_type		ahrs_magnetic;
+#endif
 #endif
   atmosphere_t 		atmosphere;
   variometer_t 		variometer;
@@ -310,6 +327,9 @@ private:
   pt2<float,float> 	TAS_averager;
   pt2<float,float> 	IAS_averager;
   float3vector 		instant_wind;
+#if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS
+  bool			GNSS_velocity_new; //!< fresh GNSS velocity for ahrs_magnetic
+#endif
 };
 
 #endif /* NAVIGATORT_H_ */

@@ -47,6 +47,22 @@ void navigator_t::update_at_100Hz (
     -1.0f); // switch to GNSS-based AHRS
 
 #if DEVELOPMENT_ADDITIONS
+#if INS_VEL_2ND_AHRS
+  // on the ground and not moving (or no GNSS): zero-velocity update
+  bool standing_still = ! airborne_detector.is_airborne()
+      && ( GNSS_fix_type == 0 || GNSS_speed < 0.3f);
+
+  ahrs_magnetic.update(
+      gyro, acc,
+      ahrs.getBodyInduction(), // calibrated by the main AHRS
+      GNSS_velocity_3d,
+      GNSS_speed_accuracy,
+      GNSS_velocity_new,
+      GNSS_heading,
+      GNSS_fix_type == (SAT_FIX | SAT_HEADING),
+      standing_still);
+  GNSS_velocity_new = false;
+#else
   ahrs_magnetic.update(
           gyro, acc,
           mag,
@@ -56,6 +72,7 @@ void navigator_t::update_at_100Hz (
         GNSS_heading,
         GNSS_fix_type == (SAT_FIX | SAT_HEADING),
         TAS);
+#endif
 #endif
   float3vector heading_vector;
   heading_vector[NORTH] = ahrs.get_north ();
@@ -126,6 +143,9 @@ void navigator_t::update_GNSS_data (const D_GNSS_coordinates_t &coordinates)
       GNSS_heading = coordinates.relPosHeading;
       GNSS_negative_altitude = -coordinates.GNSS_MSL_altitude;
       GNSS_speed_accuracy = coordinates.speed_acc;
+#if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS
+      GNSS_velocity_new = true;
+#endif
 
       old_GNSS_timestamp_ms = day_time_ms; // remember last acquisition time
     }
