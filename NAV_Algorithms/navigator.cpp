@@ -238,7 +238,11 @@ void navigator_t::report_data( state_vector_t &d)
 
     d.euler_magnetic		= ahrs_magnetic.get_euler();
     d.q_magnetic		= ahrs_magnetic.get_attitude();
+#if INS_VEL_2ND_AHRS
+    d.nav_acceleration_mag 	= ahrs_magnetic.get_acceleration(); // NED, gravity removed
+#else
     d.nav_acceleration_mag 	= ahrs_magnetic.get_nav_acceleration();
+#endif
     d.nav_induction_mag 	= ahrs_magnetic.get_nav_induction();
 
     d.body_acc 			= get_body_acceleration();
