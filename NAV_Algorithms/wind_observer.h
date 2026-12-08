@@ -100,7 +100,9 @@ public:
       }
   }
 
-  void process_at_10_Hz( const AHRS_type & ahrs)
+  //! AHRS_t: AHRS_type or AHRS_ins_vel_t
+  template <class AHRS_t>
+  void process_at_10_Hz( const AHRS_t & ahrs)
   {
     circling_state = ahrs.get_circling_state ();
 

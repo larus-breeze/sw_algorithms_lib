@@ -1,6 +1,6 @@
 /***********************************************************************//**
  * @file		AHRS_ins_vel.h
- * @brief		second AHRS based on the INSLIB velocity Kalman filter (ins_vel)
+ * @brief		AHRS based on the INSLIB velocity Kalman filter (ins_vel)
  * @license 		This project is released under the GNU Public License GPL-3.0
  **************************************************************************/
 
@@ -13,16 +13,21 @@
 #define INS_VEL_2ND_AHRS 0 //!< 1: navigator's second AHRS is AHRS_ins_vel_t
 #endif
 
+#ifndef INS_VEL_MAIN_AHRS
+#define INS_VEL_MAIN_AHRS 0 //!< 1: and it is used as the main AHRS (needs INS_VEL_2ND_AHRS)
+#endif
+
 #if INS_VEL_2ND_AHRS
 
-#include "embedded_math.h"
-#include "quaternion.h"
-#include "float3vector.h"
-#include "float3matrix.h"
+#include "AHRS.h"
 #include "ins_vel.h"
 
-//! Kalman-filter AHRS (velocity, attitude, IMU biases), interface-compatible
-//! with the subset of AHRS_type the navigator uses for its second AHRS.
+//! Kalman-filter AHRS (velocity, attitude, IMU biases) with the same
+//! interface as AHRS_type for everything the navigator uses, so it can serve
+//! as the main AHRS: magnetometer calibration and filtering, compass
+//! calibrator learning, circling detection and the turn-rate / slip / pitch /
+//! G-load / magnetic-disturbance averagers are done here as in AHRS_type,
+//! but based on the Kalman attitude.
 class AHRS_ins_vel_t
 {
 public:
@@ -36,13 +41,25 @@ public:
   void set_earth_rotation (float) {} //!< neglected by ins_vel
 
   //! (re-)start the filter at the given attitude, velocity zero
-  void set_from_euler (float roll, float pitch, float heading);
+  void set_from_euler (float roll, float pitch, float heading)
+  {
+    restart( roll, pitch, heading, float3vector(), 1.0f);
+  }
 
-  //! call at 100 Hz after the main AHRS (its calibrated induction is used)
+  //! (re-)start the filter at the given attitude and velocity
+  void restart (float roll, float pitch, float heading,
+		const float3vector &velocity, float velocity_stddev);
+
+  //! feed compass_calibrator_3D while circling (only one AHRS may do this)
+  void set_calibration_learning (bool enable) { calibration_learning = enable; }
+
+  //! call at 100 Hz
   void update (
       const float3vector &gyro,
       const float3vector &acc,
-      const float3vector &calibrated_body_induction,
+      const float3vector &mag,		//!< raw, calibrated here
+      const float3vector &external_mag,	//!< raw, calibrated here
+      bool external_mag_valid,
       const float3vector &GNSS_velocity,
       float GNSS_speed_accuracy,
       bool GNSS_velocity_new,
@@ -52,6 +69,11 @@ public:
 
   eulerangle<ftype> get_euler (void) const { return euler; }
   quaternion<ftype> get_attitude (void) const { return attitude; }
+  const float3matrix& get_body2nav (void) const { return body2nav; }
+
+  float get_north (void) const { return attitude.get_north (); }
+  float get_east (void) const { return attitude.get_east (); }
+  float get_down (void) const { return attitude.get_down (); }
 
   //! body2nav * acc, gravity included (same meaning as AHRS_type)
   const float3vector& get_nav_acceleration (void) const { return nav_acceleration; }
@@ -66,7 +88,32 @@ public:
 
   bool is_valid (void) const { return filter.is_initialized; }
 
+  // same names as AHRS_type
+  flight_state_t get_circling_state (void) const { return circling_state; }
+  float get_turn_rate (void) const { return turn_rate_averager.get_output (); }
+  float getSlipAngle (void) const { return slip_angle_averager.get_output (); }
+  float getPitchAngle (void) const { return pitch_angle_averager.get_output (); }
+  float get_G_load (void) const { return G_load_averager.get_output (); }
+  float getMagneticDisturbance (void) const { return magnetic_disturbance_averager.get_output (); }
+  float3vector getBodyInduction (void) const { return body_induction; }
+  float3vector getBodyInductionError (void) const { return body_induction_error; }
+  const float3vector& get_expected_nav_induction (void) const { return expected_nav_induction; }
+
+  void write_calibration_into_EEPROM (void);
+
 private:
+  void handle_magnetic_induction (
+      const float3vector &mag,
+      const float3vector &external_mag,
+      bool external_mag_valid,
+      const float3vector &gyro);
+  void learn_magnetic_calibration (
+      const float3vector &mag,
+      const float3vector &external_mag,
+      bool external_mag_valid);
+  void update_circling_state (void);
+  void update_averagers (const float3vector &acc);
+
   ins_vel_t filter;
   ins_time_us_t time_us;
   int GNSS_velocity_delay_ms;
@@ -75,6 +122,7 @@ private:
   float antenna_RIGHT_correction; //!< slave antenna more right / DGNSS base length
   float field_strength;		  //!< |expected NAV induction|
   float magnetic_n_normalized[3];
+  float3vector expected_nav_induction;
 
   quaternion<ftype> attitude;
   eulerangle<ftype> euler;
@@ -83,6 +131,28 @@ private:
   float3vector nav_induction;
   float3vector velocity;
   float3vector acceleration;
+  float3vector nav_rotation; //!< bias-corrected rotation rate NED
+
+  // magnetometer and calibration, as AHRS_type
+  slope_limiter<float> mag_filter[3];
+  bool mag_filter_initialized;		//!< slope limiter preset with the first sample
+  float3vector body_induction;		//!< calibrated, slope-limited
+  float3vector body_induction_error;	//!< body_induction - expected
+  bool calibration_learning;
+  bool mag_calibration_complete;
+  bool external_mag_calibration_complete;
+  bool magnetic_calibration_updated;
+  bool external_magnetic_calibration_updated;
+
+  // flight state and averagers, as AHRS_type
+  unsigned circling_counter;
+  flight_state_t circling_state;
+  flight_state_t old_circling_state;
+  pt2<float, float> slip_angle_averager;
+  pt2<float, float> pitch_angle_averager;
+  pt2<float, float> turn_rate_averager;
+  pt2<float, float> G_load_averager;
+  RMS_rectifier<float> magnetic_disturbance_averager;
 };
 
 #endif /* INS_VEL_2ND_AHRS */

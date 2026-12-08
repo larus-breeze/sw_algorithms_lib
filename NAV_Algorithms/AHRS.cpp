@@ -144,6 +144,7 @@ AHRS_type::AHRS_type (float sampling_time)
   external_magnetic_calibration_updated( false),
   mag_calibration_complete( false),
   external_mag_calibration_complete( false),
+  calibration_learning( true),
   TAS_diff( 1.0f, 0.01f)
 {
   update_magnetic_loop_gain(); // adapt to magnetic inclination
@@ -525,6 +526,9 @@ void AHRS_type::handle_magnetic_induction (
   expected_body_induction = body2nav.reverse_map (expected_nav_induction);
 
   body_induction_error = body_induction - expected_body_induction;
+
+  if( not calibration_learning)
+    return;
 
   // only here we get fresh magnetic entropy
   if (circling_state == CIRCLING)

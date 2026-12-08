@@ -79,7 +79,13 @@ public:
 #if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS
 	 , GNSS_velocity_new( false)
 #endif
-  {};
+  {
+#if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS && INS_VEL_MAIN_AHRS
+    // only the main AHRS may feed the shared compass calibrators
+    ahrs.set_calibration_learning( false);
+    ahrs_magnetic.set_calibration_learning( true);
+#endif
+  };
 
   void tune(void)
   {
@@ -131,7 +137,7 @@ public:
 
   bool get_magnetic_disturbance_bad_status(void)
   {
-    if (ahrs.getMagneticDisturbance() > MAGNETIC_DISTURBANCE_LIMIT)
+    if (main_ahrs().getMagneticDisturbance() > MAGNETIC_DISTURBANCE_LIMIT)
 	return true;
     return false;
   }
@@ -179,7 +185,7 @@ public:
     ahrs.attitude_setup(acc, mag);
 #if DEVELOPMENT_ADDITIONS
 #if INS_VEL_2ND_AHRS
-    eulerangle<ftype> e = ahrs.get_euler(); // start from the main AHRS' setup
+    eulerangle<ftype> e = ahrs.get_euler(); // start from AHRS_type's acc + calibrated mag setup
     ahrs_magnetic.set_from_euler( e.roll, e.pitch, e.yaw);
 #else
     ahrs_magnetic.attitude_setup(acc, mag);
@@ -189,6 +195,9 @@ public:
   void set_from_euler ( float r, float n, float y)
   {
     ahrs.set_from_euler(r, n, y);
+#if DEVELOPMENT_ADDITIONS
+    ahrs_magnetic.set_from_euler(r, n, y);
+#endif
   }
   /**
    * @brief update absolute pressure
@@ -276,7 +285,7 @@ public:
 
   void cleanup_after_landing( void)
   {
-    ahrs.write_calibration_into_EEPROM();
+    main_ahrs().write_calibration_into_EEPROM();
   }
 
   const float3vector & get_body_acceleration( void) const
@@ -329,6 +338,21 @@ private:
   float3vector 		instant_wind;
 #if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS
   bool			GNSS_velocity_new; //!< fresh GNSS velocity for ahrs_magnetic
+#endif
+
+  // main_ahrs(): attitude, flight state, averagers, magnetometer calibration
+  // and all main outputs; second_ahrs(): the *_magnetic outputs. With
+  // INS_VEL_MAIN_AHRS AHRS_type "ahrs" only runs for comparison and its
+  // AHRS_type-specific diagnostics (nav/gyro correction, D-GNSS heading
+  // difference); it does not feed the compass calibrators.
+#if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS && INS_VEL_MAIN_AHRS
+  AHRS_ins_vel_t & main_ahrs (void) { return ahrs_magnetic; }
+  AHRS_type & second_ahrs (void) { return ahrs; }
+#else
+  AHRS_type & main_ahrs (void) { return ahrs; }
+#if DEVELOPMENT_ADDITIONS
+  decltype(ahrs_magnetic) & second_ahrs (void) { return ahrs_magnetic; }
+#endif
 #endif
 };
 

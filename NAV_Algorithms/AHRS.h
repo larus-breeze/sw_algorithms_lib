@@ -255,6 +255,12 @@ public:
     return gyro_correction_power;
   }
 
+  //! false: do not feed the (shared) compass calibrators, e.g. when another AHRS does it
+  void set_calibration_learning (bool enable)
+  {
+    calibration_learning = enable;
+  }
+
 private:
   enum heading_type
   {
@@ -322,6 +328,7 @@ private:
   bool external_magnetic_calibration_updated;
   bool mag_calibration_complete;
   bool external_mag_calibration_complete;
+  bool calibration_learning; //!< feed compass_calibrator_3D while circling (default)
 
   float3vector body_induction;
   float3vector body_induction_error;

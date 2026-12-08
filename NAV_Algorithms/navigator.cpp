@@ -52,9 +52,14 @@ void navigator_t::update_at_100Hz (
   bool standing_still = ! airborne_detector.is_airborne()
       && ( GNSS_fix_type == 0 || GNSS_speed < 0.3f);
 
+  if( ! ahrs_magnetic.is_valid()) // not yet set up, or its health check failed
+    {
+      eulerangle<ftype> e = ahrs.get_euler();
+      ahrs_magnetic.restart( e.roll, e.pitch, e.yaw, GNSS_velocity_3d, 5.0f);
+    }
   ahrs_magnetic.update(
       gyro, acc,
-      ahrs.getBodyInduction(), // calibrated by the main AHRS
+      mag, x_mag, x_mag_valid, // calibrated inside, as AHRS_type does
       GNSS_velocity_3d,
       GNSS_speed_accuracy,
       GNSS_velocity_new,
@@ -75,9 +80,9 @@ void navigator_t::update_at_100Hz (
 #endif
 #endif
   float3vector heading_vector;
-  heading_vector[NORTH] = ahrs.get_north ();
-  heading_vector[EAST]  = ahrs.get_east  ();
-  heading_vector[DOWN]  = ahrs.get_down  ();
+  heading_vector[NORTH] = main_ahrs().get_north ();
+  heading_vector[EAST]  = main_ahrs().get_east  ();
+  heading_vector[DOWN]  = main_ahrs().get_down  ();
 
   instant_wind = GNSS_velocity_3d - heading_vector * TAS;
 
@@ -94,7 +99,7 @@ void navigator_t::update_at_100Hz (
 
   variometer.update_at_100Hz (
       GNSS_velocity_3d,
-      ahrs.get_nav_acceleration (),
+      main_ahrs().get_nav_acceleration (), // body2nav * acc, gravity included
       heading_vector,
       GNSS_negative_altitude,
       atmosphere.get_negative_pressure_altitude(),
@@ -157,15 +162,15 @@ bool navigator_t::update_at_10Hz ()
   atmosphere.update_density( -GNSS_negative_altitude, GNSS_fix_type > 0);
 
   vario_integrator.update (variometer.get_active_vario(), // here because of the update rate 10Hz
-			   ahrs.get_euler ().yaw,
-			   ahrs.get_circling_state ());
+			   main_ahrs().get_euler ().yaw,
+			   main_ahrs().get_circling_state ());
 
   bool landing_detected_here=false;
 
   if( GNSS_fix_type > 0)
     {
-      internal_wind_observer.process_at_10_Hz( ahrs);
-      user_wind_observer.process_at_10_Hz( ahrs);
+      internal_wind_observer.process_at_10_Hz( main_ahrs());
+      user_wind_observer.process_at_10_Hz( main_ahrs());
 
       unsigned airborne_criteria_fulfilled = 0;
       if( abs( variometer.get_speed_compensation_GNSS()) > AIRBORNE_TRIGGER_SPEED_COMP)
@@ -198,8 +203,8 @@ void navigator_t::report_data( state_vector_t &d)
     d.ground_speed		= get_GNSS_speed();
     d.ground_track		= get_GNSS_track();
 
-    d.euler			= ahrs.get_euler();
-    d.q				= ahrs.get_attitude();
+    d.euler			= main_ahrs().get_euler();
+    d.q				= main_ahrs().get_attitude();
 
     d.vario			= variometer.get_active_vario(); // todo pick one vario
     d.vario_average		= vario_integrator.get_output();
@@ -211,18 +216,18 @@ void navigator_t::report_data( state_vector_t &d)
 				= variometer.get_effective_vertical_acceleration();
 
     if( airborne_detector.is_airborne())
-      d.flight_mode 		= ahrs.get_circling_state();
+      d.flight_mode 		= main_ahrs().get_circling_state();
     else
       d.flight_mode		= ON_GROUND;
 
-    d.turn_rate			= ahrs.get_turn_rate();
-    d.slip_angle		= ahrs.getSlipAngle();
-    d.pitch_angle		= ahrs.getPitchAngle();
-    d.G_load			= ahrs.get_G_load();
+    d.turn_rate			= main_ahrs().get_turn_rate();
+    d.slip_angle		= main_ahrs().getSlipAngle();
+    d.pitch_angle		= main_ahrs().getPitchAngle();
+    d.G_load			= main_ahrs().get_G_load();
     d.pressure_altitude		= - atmosphere.get_negative_pressure_altitude();
-    d.magnetic_disturbance	= ahrs.getMagneticDisturbance();
+    d.magnetic_disturbance	= main_ahrs().getMagneticDisturbance();
     d.air_density		= atmosphere.get_density();
-    d.nav_induction 	= ahrs.get_nav_induction();
+    d.nav_induction 	= main_ahrs().get_nav_induction();
 
 #if DEVELOPMENT_ADDITIONS
     d.vario_pressure		= variometer.get_vario_pressure();
@@ -234,16 +239,21 @@ void navigator_t::report_data( state_vector_t &d)
     d.satfix			= GNSS_fix_type;
     d.nav_correction		= ahrs.get_nav_correction();
     d.gyro_correction		= ahrs.get_gyro_correction();
+    // the ins_vel slot carries its acceleration NED with gravity removed
+#if INS_VEL_2ND_AHRS && INS_VEL_MAIN_AHRS
+    d.nav_acceleration_gnss 	= ahrs_magnetic.get_acceleration();
+    d.nav_acceleration_mag 	= ahrs.get_nav_acceleration();
+#elif INS_VEL_2ND_AHRS
     d.nav_acceleration_gnss 	= ahrs.get_nav_acceleration();
-
-    d.euler_magnetic		= ahrs_magnetic.get_euler();
-    d.q_magnetic		= ahrs_magnetic.get_attitude();
-#if INS_VEL_2ND_AHRS
-    d.nav_acceleration_mag 	= ahrs_magnetic.get_acceleration(); // NED, gravity removed
+    d.nav_acceleration_mag 	= ahrs_magnetic.get_acceleration();
 #else
+    d.nav_acceleration_gnss 	= ahrs.get_nav_acceleration();
     d.nav_acceleration_mag 	= ahrs_magnetic.get_nav_acceleration();
 #endif
-    d.nav_induction_mag 	= ahrs_magnetic.get_nav_induction();
+
+    d.euler_magnetic		= second_ahrs().get_euler();
+    d.q_magnetic		= second_ahrs().get_attitude();
+    d.nav_induction_mag 	= second_ahrs().get_nav_induction();
 
     d.body_acc 			= get_body_acceleration();
     d.body_gyro 		= get_body_gyro();
@@ -259,13 +269,13 @@ void navigator_t::report_data( state_vector_t &d)
     d.inst_wind_corrected_N	= instant_wind[NORTH];
     d.inst_wind_corrected_E	= instant_wind[EAST];
 #endif
-    d.cross_acc_correction 	= ahrs_magnetic.get_cross_acc_correction();
+    d.cross_acc_correction 	= second_ahrs().get_cross_acc_correction();
     d.vario_wind_N		= internal_wind_observer.get_speed_compensator_wind()[NORTH];
     d.vario_wind_E		= internal_wind_observer.get_speed_compensator_wind()[EAST];
-    d.body_induction		= ahrs.getBodyInduction();
-    d.body_induction_error	= ahrs.getBodyInductionError();
-    d.gyro_correction_power	= ahrs.getGyro_correction_Power();
-    d.expected_nav_induction	= ahrs.get_expected_nav_induction();
+    d.body_induction		= main_ahrs().getBodyInduction();
+    d.body_induction_error	= main_ahrs().getBodyInductionError();
+    d.gyro_correction_power	= ahrs.getGyro_correction_Power(); // AHRS_type only
+    d.expected_nav_induction	= main_ahrs().get_expected_nav_induction();
 
     for( unsigned i=0; i<3; ++i)
       d.speed_compensation[i]  	= variometer.get_speed_compensation(i);
