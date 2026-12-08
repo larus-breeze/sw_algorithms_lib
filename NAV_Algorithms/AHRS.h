@@ -280,14 +280,21 @@ private:
   void update_attitude (const float3vector &acc, const float3vector &gyro,
 		   const float3vector &mag);
 
+  //! the loop gains were tuned on a unit-length field; the induction is in microtesla now:
+  //! the correction terms are products of two induction vectors, so they scale with 1 / |B|^2
   void update_magnetic_loop_gain (void)
   {
+    float field_strength = expected_nav_induction.abs();
     float expected_horizontal_induction = SQRT(
 	SQR(expected_nav_induction[EAST])+SQR(expected_nav_induction[NORTH]));
-    if (expected_horizontal_induction < 0.001f) // fail-safe default
-      magnetic_control_gain = M_H_GAIN;
+    if (expected_horizontal_induction < 0.001f * EARTH_INDUCTION_AVERAGE) // fail-safe default
+      {
+	field_strength = EARTH_INDUCTION_AVERAGE;
+	magnetic_control_gain = M_H_GAIN / SQR( field_strength);
+      }
     else
-      magnetic_control_gain = M_H_GAIN / expected_horizontal_induction;
+      magnetic_control_gain = M_H_GAIN / ( expected_horizontal_induction * field_strength);
+    recip_square_field_strength = ONE / SQR( field_strength);
   }
 
   flight_state_t
@@ -323,6 +330,7 @@ private:
   float heading_difference_AHRS_DGNSS;
   float cross_acc_correction;
   float magnetic_control_gain; //!< declination-dependent magnetic control loop gain
+  float recip_square_field_strength; //!< 1 / |B|^2, scales induction products to the unit-field tuning
 
   bool magnetic_calibration_updated;
   bool external_magnetic_calibration_updated;

@@ -28,6 +28,20 @@
 #include "compass_calibrator_3D.h"
 #include "abstract_EEPROM_storage.h"
 
+  //! calibrations stored by firmware before the microtesla induction (expected field = unit vector)
+  //! have a gain of about 1: scale them to the average earth field
+  static void convert_legacy_calibration( float * c)
+  {
+    float square_sum = ZERO;
+    for( unsigned axis = 0; axis < 3; ++axis)
+      for( unsigned k = 1; k < 4; ++k) // gains only, skip the offset
+	square_sum += SQR( c[ axis * 4 + k]);
+
+    if( SQRT( square_sum / 3.0f) < LEGACY_CALIBRATION_GAIN_LIMIT)
+      for( unsigned i = 0; i < 12; ++i)
+	c[i] *= EARTH_INDUCTION_AVERAGE;
+  }
+
   void setup_compass_calibrator_3d( void)
   {
     float compass_calibrator_3d_data [ 12];
@@ -63,13 +77,17 @@
 	  compass_calibrator_3d_data[10] = rotation_matrix.e[2][1];
 	  compass_calibrator_3d_data[11] = rotation_matrix.e[2][2];
 
-	  using_orientation_defaults = true;
+	  using_orientation_defaults = true; // unit gain: converted to microtesla below
 	}
+    convert_legacy_calibration( compass_calibrator_3d_data);
     compass_calibrator_3D.set_current_parameters( compass_calibrator_3d_data, using_orientation_defaults);
 
     parameters_available = permanent_data_file.retrieve_data( EXT_MAG_SENSOR_XFER_MATRIX, 12, compass_calibrator_3d_data);
     if( parameters_available)
+      {
+	convert_legacy_calibration( compass_calibrator_3d_data);
 	external_compass_calibrator_3D.set_current_parameters( compass_calibrator_3d_data);
+      }
 
   }
 

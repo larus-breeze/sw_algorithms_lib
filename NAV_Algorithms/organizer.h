@@ -200,6 +200,14 @@ private:
     return true;
   }
 
+  //! date for the magnetic model: the GNSS year is 2-digit (uint8_t, years since 2000)
+  static float decimal_year( const D_GNSS_coordinates_t &c)
+  {
+    if( c.month < 1 || c.month > 12) // no plausible date: use the navigator default
+      return 2027.0f;
+    return 2000.0f + (float)c.year + ((float)c.month - 1.0f + ((float)c.day - 1.0f) / 31.0f) / 12.0f;
+  }
+
   bool on_new_information( const D_GNSS_coordinates_t &input)
   {
     update_GNSS_data( input);
@@ -221,7 +229,7 @@ private:
 	if( magnetic_induction_update_counter > MAGNETIC_UPDATE_TIME_TENTH_SECS)
 	  {
 	    magnetic_induction_update_counter=0;
-	    navigator.update_geo_data( (float)(input.latitude), (float)(input.longitude));
+	    navigator.update_geo_data( (float)(input.latitude), (float)(input.longitude), decimal_year( input));
 	  }
       }
     return true;

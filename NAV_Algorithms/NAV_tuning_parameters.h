@@ -32,8 +32,10 @@
 #define OMEGA_EARTH 7.2921150e-5f
 #define MAGNETIC_UPDATE_TIME_TENTH_SECS 9000
 
-#define MAGNETIC_DISTURBANCE_LIMIT 	0.1f 	// warning flag
-#define MAGNETIC_DISTURBANCE_ACCEPTABLE	0.04f 	// immediately complete re-calibration required
+// magnetic induction in microtesla, the limits as fractions of the average earth field
+#define MAGNETIC_DISTURBANCE_LIMIT 	(0.1f * EARTH_INDUCTION_AVERAGE)  // warning flag, 5 uT
+#define MAGNETIC_DISTURBANCE_ACCEPTABLE	(0.04f * EARTH_INDUCTION_AVERAGE) // above: immediately complete re-calibration required, 2 uT
+#define LEGACY_CALIBRATION_GAIN_LIMIT	(0.2f * EARTH_INDUCTION_AVERAGE)  // below: stored calibration is for a unit-length field
 
 #define D_GNSS_GNSS_DELAY		8
 #define D_GNSS_HEADING_DELAY		8
@@ -42,7 +44,7 @@
 #define MINIMUM_HORIZONTAL_ACCELERATION_AHRS 1.5f
 
 #define MAG_CALIBRATION_LETHARGY	0.75f
-#define EARTH_INDUCTION_AVERAGE		50 // Microtesla
+#define EARTH_INDUCTION_AVERAGE		50.0f // Microtesla
 #define MAX_EXPECTED_INDUCTION_SLOPE	(1.1f * EARTH_INDUCTION_AVERAGE)
 #define MAX_VELOCITY_ERROR_GNSS_M9N 	0.35f	// A M9N-GNSS shall be < 0.35m/s with a good reception
 #define MAX_VELOCITY_ERROR_GNSS_F9X	0.15f  	// A F9P-GNSS shall be < 0.15m/s with a good reception

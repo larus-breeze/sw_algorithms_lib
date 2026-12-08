@@ -140,6 +140,7 @@ AHRS_type::AHRS_type (float sampling_time)
   heading_difference_AHRS_DGNSS(0.0f),
   cross_acc_correction(0.0f),
   magnetic_control_gain(1.0f),
+  recip_square_field_strength( 1.0f / SQR( EARTH_INDUCTION_AVERAGE)),
   magnetic_calibration_updated( false),
   external_magnetic_calibration_updated( false),
   mag_calibration_complete( false),
@@ -435,7 +436,7 @@ void AHRS_type::update_blind (
 
   float3vector mag_correction_nav = nav_induction.vector_multiply(expected_nav_induction);
 
-  mag_correction_nav *= 10.0f; // symmetric to acceleration
+  mag_correction_nav *= 10.0f * recip_square_field_strength; // symmetric to acceleration
   nav_correction[DOWN]  = 0;
 
   nav_correction += mag_correction_nav;
@@ -478,7 +479,7 @@ void AHRS_type::update_experimental (
   gravity[DOWN] = - GRAVITY;
   nav_correction = gravity.vector_multiply(acc_difference);
   nav_correction = nav_correction * RECIP_GRAVITY; // divide by 9.81
-  nav_correction += expected_nav_induction.vector_multiply(mag_difference);
+  nav_correction += expected_nav_induction.vector_multiply(mag_difference) * recip_square_field_strength;
 
   cross_acc_correction = // vector cross product GNSS-acc und INS-acc -> heading error
 	   + nav_acceleration[NORTH] * GNSS_acceleration[EAST]
