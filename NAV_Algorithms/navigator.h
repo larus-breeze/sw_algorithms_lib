@@ -249,16 +249,10 @@ public:
       return; // ignore implausible spikes
 
     TAS = atmosphere.get_TAS_from_dynamic_pressure ( pitot_pressure);
-    if( TAS > 5.0f)
-      TAS_averager.respond(TAS);
-    else
-      TAS_averager.settle(0.0f); // avoid underflow on decay
+    TAS_averager.respond(TAS);
 
     IAS = atmosphere.get_IAS_from_dynamic_pressure ( pitot_pressure);
-    if( IAS > 5.0f)
-      IAS_averager.respond(IAS);
-    else
-      IAS_averager.settle(0.0f); // avoid underflow on decay
+    IAS_averager.respond(IAS);
   }
 
   /**

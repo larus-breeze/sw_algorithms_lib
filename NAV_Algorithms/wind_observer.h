@@ -88,16 +88,8 @@ public:
 
   void process_at_100_Hz( const float3vector &instant_wind)
   {
-    if( (instant_wind_averager.get_output().abs() < NEGLECTABLE_WIND) && instant_wind.abs() < NEGLECTABLE_WIND) // avoid FPU underflow
-      {
-	 wind_resampler_100_10Hz.settle({0});
-	 instant_wind_averager.settle({0});
-      }
-    else
-      {
-	wind_resampler_100_10Hz.respond( instant_wind);
-	instant_wind_averager.respond( instant_wind);
-      }
+    wind_resampler_100_10Hz.respond( instant_wind);
+    instant_wind_averager.respond( instant_wind);
   }
 
   //! AHRS_t: AHRS_type or AHRS_ins_vel_t
@@ -107,13 +99,10 @@ public:
     circling_state = ahrs.get_circling_state ();
 
     float3vector instant_wind = wind_resampler_100_10Hz.get_output();
-    if( (wind_average_observer.get_output().abs() < NEGLECTABLE_WIND) && (instant_wind.abs()< NEGLECTABLE_WIND)) // avoid FPU underflow
-      wind_average_observer.relax();
-    else
-      wind_average_observer.update(
-	  instant_wind,
-	  ahrs.get_euler ().yaw,
-	  circling_state);
+    wind_average_observer.update(
+	instant_wind,
+	ahrs.get_euler ().yaw,
+	circling_state);
 
     float3vector relative_wind_NAV  = wind_resampler_100_10Hz.get_output() - wind_average_observer.get_output();
     float3vector relative_wind_BODY =  ahrs.get_body2nav().reverse_map(relative_wind_NAV);

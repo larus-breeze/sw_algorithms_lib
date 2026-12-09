@@ -158,11 +158,6 @@ template<class value_t, bool SOFT_TRANSITIONS = true>
       return true;
     }
 
-    void relax( void)
-    {
-      averager.settle({0});
-    }
-
   private:
 
     value_t get_boxcar_average( void)
