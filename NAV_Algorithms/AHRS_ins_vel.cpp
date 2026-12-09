@@ -23,6 +23,13 @@
 #define SAMPLE_TIME_US		10000	//!< 100 Hz
 #define SAMPLE_TIME_S		0.01f
 #define MIN_GNSS_SPEED_ACC	0.1f	//!< floor on the reported 1-sigma [m/s]
+#define DEFAULT_VERTICAL_SPEED_RATIO 2.0f //!< sigma_down / sigma_horizontal if vAcc/hAcc unknown
+#define MIN_VERTICAL_SPEED_RATIO 1.0f
+#define MAX_VERTICAL_SPEED_RATIO 4.0f
+// The D-GNSS heading is fused once per GNSS epoch. Formerly each 10 Hz sample
+// was fused 10 times at 0.5 deg, worth one fusion at 0.5 / sqrt(10) deg: that
+// tuned weight is the floor, so a reported accHeading can only reduce it.
+#define MIN_GNSS_HEADING_ACC	(0.16f * M_PI_F / 180.0f) //!< [rad], also used if none reported
 
 AHRS_ins_vel_t::AHRS_ins_vel_t (void)
 : time_us(0),
@@ -268,6 +275,7 @@ void AHRS_ins_vel_t::update (
     bool external_mag_valid,
     const float3vector &GNSS_velocity,
     float GNSS_speed_accuracy,
+    const GNSS_noise_t &GNSS_noise,
     bool GNSS_velocity_new,
     float GNSS_heading,
     bool GNSS_heading_valid,
@@ -306,23 +314,37 @@ void AHRS_ins_vel_t::update (
       if( GNSS_velocity_new)
 	{
 	  const float sacc = GNSS_speed_accuracy > MIN_GNSS_SPEED_ACC ? GNSS_speed_accuracy : MIN_GNSS_SPEED_ACC;
+
+	  // sAcc is one number: split it like the position accuracy, whose
+	  // vertical / horizontal ratio follows the same satellite geometry
+	  float vertical_ratio = DEFAULT_VERTICAL_SPEED_RATIO;
+	  if( GNSS_noise.hAcc > 0.0f && GNSS_noise.vAcc > 0.0f)
+	    {
+	      vertical_ratio = GNSS_noise.vAcc / GNSS_noise.hAcc;
+	      if( vertical_ratio < MIN_VERTICAL_SPEED_RATIO)
+		vertical_ratio = MIN_VERTICAL_SPEED_RATIO;
+	      else if( vertical_ratio > MAX_VERTICAL_SPEED_RATIO)
+		vertical_ratio = MAX_VERTICAL_SPEED_RATIO;
+	    }
+
 	  m.gnss_vel.is_valid = true;
 	  for( unsigned i = 0; i < 3; ++i)
 	    m.gnss_vel.vel_ned[i] = GNSS_velocity[i];
 	  m.gnss_vel.Qll_ned[0] = SQR( sacc);
 	  m.gnss_vel.Qll_ned[4] = SQR( sacc);
-	  m.gnss_vel.Qll_ned[8] = SQR( 2.0f * sacc);
+	  m.gnss_vel.Qll_ned[8] = SQR( vertical_ratio * sacc);
 	  m.gnss_delay_ms = GNSS_velocity_delay_ms;
 	}
 
 #if ! DISABLE_SAT_COMPASS
-      if( GNSS_heading_valid)
+      if( GNSS_heading_valid && GNSS_velocity_new) // heading arrives with the velocity
 	{
 	  m.yaw.is_valid = true;
 	  m.yaw.yaw_rad = GNSS_heading	// correct for antenna alignment, as AHRS_type
 	      + antenna_DOWN_correction  * SIN( euler.roll)
 	      - antenna_RIGHT_correction * COS( euler.roll);
-	  m.yaw.stddev_rad = 0.5f * M_PI_F / 180.0f;
+	  m.yaw.stddev_rad = GNSS_noise.heading_acc > MIN_GNSS_HEADING_ACC
+	      ? GNSS_noise.heading_acc : MIN_GNSS_HEADING_ACC;
 	  m.yaw_delay_ms = GNSS_heading_delay_ms;
 	}
 #endif

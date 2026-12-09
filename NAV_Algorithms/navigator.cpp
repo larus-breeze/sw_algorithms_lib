@@ -68,6 +68,7 @@ void navigator_t::update_at_100Hz (
       mag, x_mag, x_mag_valid, // calibrated inside, as AHRS_type does
       GNSS_velocity_3d,
       GNSS_speed_accuracy,
+      GNSS_noise,
       GNSS_velocity_new,
       GNSS_heading,
       GNSS_fix_type == (SAT_FIX | SAT_HEADING),
@@ -126,6 +127,7 @@ void navigator_t::update_GNSS_data (const D_GNSS_coordinates_t &coordinates)
       GNSS_heading = ZERO;
       GNSS_negative_altitude = ZERO;
       GNSS_speed_accuracy = 1000.0f; // mark as REALLY bad
+      GNSS_noise = GNSS_noise_t();
       GNSS_speed = ZERO;
       GNSS_track = ZERO;
       old_GNSS_timestamp_ms = INVALID; // mark as "invalid"

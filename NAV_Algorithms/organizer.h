@@ -86,6 +86,13 @@ public:
   //! initialization of the AHRS taking configuration data
   void initialize_before_measurement( void);
   
+  //! receiver accuracy estimates, not part of the logged GNSS record,
+  //! call before on_new_information() with the GNSS record
+  void update_GNSS_noise( const GNSS_noise_t &noise)
+  {
+    navigator.update_GNSS_noise( noise);
+  }
+
   // poor man's RTTI input ;-)
   bool on_new_information( const input_data_t &input)
   {

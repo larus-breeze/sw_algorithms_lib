@@ -24,6 +24,7 @@
 #if INS_VEL_2ND_AHRS
 
 #include "AHRS.h"
+#include "GNSS.h"
 #include "ins_vel.h"
 
 //! Kalman-filter AHRS (velocity, attitude, IMU biases) with the same
@@ -69,6 +70,7 @@ public:
       bool external_mag_valid,
       const float3vector &GNSS_velocity,
       float GNSS_speed_accuracy,
+      const GNSS_noise_t &GNSS_noise,	//!< zero entries: not reported
       bool GNSS_velocity_new,
       float GNSS_heading,
       bool GNSS_heading_valid,

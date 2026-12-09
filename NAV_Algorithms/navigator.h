@@ -78,6 +78,7 @@ public:
 	 GNSS_speed(0),
 	 GNSS_track(0),
 	 GNSS_speed_accuracy(),
+	 GNSS_noise(),
 	 GNSS_acceleration(),
 	 GNSS_heading(),
 	 GNSS_negative_altitude( ZERO),
@@ -289,6 +290,12 @@ public:
        */
   void update_GNSS_data( const D_GNSS_coordinates_t &coordinates);
 
+  //! receiver accuracy estimates, call before update_GNSS_data()
+  void update_GNSS_noise( const GNSS_noise_t &noise)
+  {
+    GNSS_noise = noise;
+  }
+
   /**
    * @brief return aggregate flight observer
    */
@@ -352,6 +359,7 @@ private:
   float			GNSS_speed; 		//!< absolute speed over ground
   float 		GNSS_track;		//!< true ground track
   float			GNSS_speed_accuracy; 	//!< observing gnss quality for reporting
+  GNSS_noise_t		GNSS_noise;		//!< receiver accuracy estimates, zero if unknown
   float3vector 		GNSS_acceleration;
   float 		GNSS_heading;
   float 		GNSS_negative_altitude;
