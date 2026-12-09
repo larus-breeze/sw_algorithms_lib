@@ -17,6 +17,10 @@
 #define INS_VEL_MAIN_AHRS 0 //!< 1: and it is used as the main AHRS (needs INS_VEL_2ND_AHRS)
 #endif
 
+#if INS_VEL_MAIN_AHRS && ! INS_VEL_2ND_AHRS
+#error "INS_VEL_MAIN_AHRS needs INS_VEL_2ND_AHRS"
+#endif
+
 #if INS_VEL_2ND_AHRS
 
 #include "AHRS.h"
@@ -39,6 +43,9 @@ public:
   void update_magnetic_induction_data (const float3vector &nav_induction);
 
   void set_earth_rotation (float) {} //!< neglected by ins_vel
+
+  //! (re-)start the filter at rest, attitude from acceleration and magnetometer
+  void attitude_setup (const float3vector &acc, const float3vector &mag);
 
   //! (re-)start the filter at the given attitude, velocity zero
   void set_from_euler (float roll, float pitch, float heading)

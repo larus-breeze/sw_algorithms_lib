@@ -36,6 +36,7 @@ void navigator_t::update_at_100Hz (
   body_acceleration = acc;
   body_gyro = gyro;
 
+#if NAV_RUN_AHRS_TYPE
   ahrs.update(
       gyro, acc,
       mag,
@@ -45,8 +46,9 @@ void navigator_t::update_at_100Hz (
     GNSS_heading,
     GNSS_fix_type == (SAT_FIX | SAT_HEADING),
     -1.0f); // switch to GNSS-based AHRS
+#endif
 
-#if DEVELOPMENT_ADDITIONS
+#if NAV_SECOND_AHRS
 #if INS_VEL_2ND_AHRS
   // on the ground and not moving (or no GNSS): zero-velocity update
   bool standing_still = ! airborne_detector.is_airborne()
@@ -54,7 +56,11 @@ void navigator_t::update_at_100Hz (
 
   if( ! ahrs_magnetic.is_valid()) // not yet set up, or its health check failed
     {
+#if NAV_RUN_AHRS_TYPE
       eulerangle<ftype> e = ahrs.get_euler();
+#else
+      eulerangle<ftype> e = ahrs_magnetic.get_euler(); // last good attitude
+#endif
       ahrs_magnetic.restart( e.roll, e.pitch, e.yaw, GNSS_velocity_3d, 5.0f);
     }
   ahrs_magnetic.update(
@@ -148,7 +154,7 @@ void navigator_t::update_GNSS_data (const D_GNSS_coordinates_t &coordinates)
       GNSS_heading = coordinates.relPosHeading;
       GNSS_negative_altitude = -coordinates.GNSS_MSL_altitude;
       GNSS_speed_accuracy = coordinates.speed_acc;
-#if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS
+#if INS_VEL_2ND_AHRS
       GNSS_velocity_new = true;
 #endif
 

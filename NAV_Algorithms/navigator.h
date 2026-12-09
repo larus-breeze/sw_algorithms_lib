@@ -39,6 +39,14 @@
 #include "magnetic_model.h"
 #include "AHRS_ins_vel.h"
 
+//! navigator runs a second AHRS "ahrs_magnetic": AHRS_type for development,
+//! or AHRS_ins_vel_t (which with INS_VEL_MAIN_AHRS is the main AHRS)
+#define NAV_SECOND_AHRS ( DEVELOPMENT_ADDITIONS || INS_VEL_2ND_AHRS)
+
+//! AHRS_type "ahrs" runs as the main AHRS, or for comparison in development.
+//! Not in the hardware build with INS_VEL_MAIN_AHRS: ins_vel is the only AHRS.
+#define NAV_RUN_AHRS_TYPE ( DEVELOPMENT_ADDITIONS || ! INS_VEL_MAIN_AHRS)
+
 //! organizes horizontal navigation, wind observation and variometer
 class navigator_t
 {
@@ -46,8 +54,10 @@ public:
   navigator_t (void)
       : body_acceleration(float3vector()),
 	body_gyro(float3vector()),
+#if NAV_RUN_AHRS_TYPE
 	ahrs (0.01f),
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
 #if INS_VEL_2ND_AHRS
 	 ahrs_magnetic (),
 #else
@@ -76,13 +86,15 @@ public:
 	 vario_integrator( SLOW_SAMPLING_TIME / configuration( VARIO_INT_TC) ),
 	 TAS_averager(1.0f / 1.0f / 100.0f),
 	 IAS_averager(1.0f / 1.0f / 100.0f)
-#if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS
+#if INS_VEL_2ND_AHRS
 	 , GNSS_velocity_new( false)
 #endif
   {
-#if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS && INS_VEL_MAIN_AHRS
+#if INS_VEL_MAIN_AHRS
     // only the main AHRS may feed the shared compass calibrators
+#if NAV_RUN_AHRS_TYPE
     ahrs.set_calibration_learning( false);
+#endif
     ahrs_magnetic.set_calibration_learning( true);
 #endif
   };
@@ -92,8 +104,10 @@ public:
     variometer.tune();
     vario_integrator.tune( SLOW_SAMPLING_TIME / configuration( VARIO_INT_TC) );
     user_wind_observer.tune();
+#if NAV_RUN_AHRS_TYPE
     ahrs.tune();
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
     ahrs_magnetic.tune();
 #endif
   }
@@ -103,9 +117,11 @@ public:
     float value[3];
     magnetic_field_ned_uT( latitude_deg, longitude_deg, year, value);
     float3vector vec_value( value);
+#if NAV_RUN_AHRS_TYPE
     ahrs.update_magnetic_induction_data( vec_value);
     ahrs.set_earth_rotation( latitude_deg);
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
     ahrs_magnetic.update_magnetic_induction_data( vec_value);
     ahrs_magnetic.set_earth_rotation( latitude_deg);
 #endif
@@ -182,8 +198,9 @@ public:
 
   void set_from_acc_mag ( const float3vector &acc, const float3vector &mag)
   {
+#if NAV_RUN_AHRS_TYPE
     ahrs.attitude_setup(acc, mag);
-#if DEVELOPMENT_ADDITIONS
+#if NAV_SECOND_AHRS
 #if INS_VEL_2ND_AHRS
     eulerangle<ftype> e = ahrs.get_euler(); // start from AHRS_type's acc + calibrated mag setup
     ahrs_magnetic.set_from_euler( e.roll, e.pitch, e.yaw);
@@ -191,11 +208,16 @@ public:
     ahrs_magnetic.attitude_setup(acc, mag);
 #endif
 #endif
+#else
+    ahrs_magnetic.attitude_setup(acc, mag); // ins_vel is the only AHRS
+#endif
   }
   void set_from_euler ( float r, float n, float y)
   {
+#if NAV_RUN_AHRS_TYPE
     ahrs.set_from_euler(r, n, y);
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
     ahrs_magnetic.set_from_euler(r, n, y);
 #endif
   }
@@ -277,8 +299,10 @@ public:
 
   void set_attitude( float roll, float pitch, float yaw)
   {
+#if NAV_RUN_AHRS_TYPE
     ahrs.set_from_euler(roll, pitch, yaw);
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
     ahrs_magnetic.set_from_euler(roll, pitch, yaw);
 #endif
   }
@@ -302,8 +326,10 @@ public:
 private:
   float3vector		body_acceleration;
   float3vector		body_gyro;
+#if NAV_RUN_AHRS_TYPE
   AHRS_type		ahrs;
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
 #if INS_VEL_2ND_AHRS
   AHRS_ins_vel_t	ahrs_magnetic;
 #else
@@ -336,21 +362,23 @@ private:
   pt2<float,float> 	TAS_averager;
   pt2<float,float> 	IAS_averager;
   float3vector 		instant_wind;
-#if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS
+#if INS_VEL_2ND_AHRS
   bool			GNSS_velocity_new; //!< fresh GNSS velocity for ahrs_magnetic
 #endif
 
   // main_ahrs(): attitude, flight state, averagers, magnetometer calibration
   // and all main outputs; second_ahrs(): the *_magnetic outputs. With
-  // INS_VEL_MAIN_AHRS AHRS_type "ahrs" only runs for comparison and its
-  // AHRS_type-specific diagnostics (nav/gyro correction, D-GNSS heading
-  // difference); it does not feed the compass calibrators.
-#if DEVELOPMENT_ADDITIONS && INS_VEL_2ND_AHRS && INS_VEL_MAIN_AHRS
+  // INS_VEL_MAIN_AHRS AHRS_type "ahrs" only runs in development builds, for
+  // comparison and its AHRS_type-specific diagnostics (nav/gyro correction,
+  // D-GNSS heading difference); it does not feed the compass calibrators.
+#if INS_VEL_MAIN_AHRS
   AHRS_ins_vel_t & main_ahrs (void) { return ahrs_magnetic; }
+#if NAV_RUN_AHRS_TYPE
   AHRS_type & second_ahrs (void) { return ahrs; }
+#endif
 #else
   AHRS_type & main_ahrs (void) { return ahrs; }
-#if DEVELOPMENT_ADDITIONS
+#if NAV_SECOND_AHRS
   decltype(ahrs_magnetic) & second_ahrs (void) { return ahrs_magnetic; }
 #endif
 #endif

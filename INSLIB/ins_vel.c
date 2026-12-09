@@ -22,6 +22,19 @@
 #define N  INS_VEL_UNKNOWNS
 #define NR 18 /* noise inputs: acc, gyr, acc-bias RW, gyr-bias RW, extra vel, extra rpy */
 
+/* kalman_udu_predict() sizes its scratchpads from KALMAN_MAX_STATE_SIZE /
+   KALMAN_MAX_NOISE_SIZE. When the build lowers them to save stack, make a
+   too-small value a build error instead of an out-of-bounds write
+   (same check as in ins.c). */
+#ifdef KALMAN_MAX_STATE_SIZE
+_Static_assert(KALMAN_MAX_STATE_SIZE >= N,
+               "KALMAN_MAX_STATE_SIZE too small for INS_VEL_UNKNOWNS");
+#endif
+#ifdef KALMAN_MAX_NOISE_SIZE
+_Static_assert(KALMAN_MAX_NOISE_SIZE >= NR,
+               "KALMAN_MAX_NOISE_SIZE too small for the ins_vel noise inputs");
+#endif
+
 #define US_PER_MS  (1000LL)
 #define US_PER_SEC (1000000LL)
 

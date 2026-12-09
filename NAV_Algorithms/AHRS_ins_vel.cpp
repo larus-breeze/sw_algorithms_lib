@@ -103,12 +103,55 @@ void AHRS_ins_vel_t::restart (float roll, float pitch, float heading,
   init.rpy_init_stddev_rad[2] = 0.5f;
   memcpy( init.magnetic_n, magnetic_n_normalized, sizeof( init.magnetic_n));
 
-  if( ins_vel_init( &filter, &init) != 0)
-    return;
-
+  // keep the requested attitude even if the init fails: it is the
+  // attitude the navigator restarts from as long as the filter is not valid
   attitude.from_euler( roll, pitch, heading);
   attitude.get_rotation_matrix( body2nav);
   euler = attitude;
+
+  ins_vel_init( &filter, &init);
+}
+
+//! initial attitude from acceleration and calibrated magnetometer,
+//! as AHRS_type::attitude_setup, then (re-)start the filter at rest
+void AHRS_ins_vel_t::attitude_setup (const float3vector &acc, const float3vector &mag)
+{
+  float3vector calibrated_induction = compass_calibrator_3D.calibrate( mag);
+  for( unsigned i = 0; i < 3; ++i)
+    mag_filter[i].set( calibrated_induction[i]);
+  mag_filter_initialized = true;
+
+  float3vector north, east, down;
+
+  down = acc;
+  down.negate ();
+  down.normalize ();
+
+  north = calibrated_induction; // deviation neglected here
+  north.normalize ();
+
+  // setup world coordinate system
+  east = down.vector_multiply (north);
+  east.normalize ();
+  north = east.vector_multiply (down);
+  north.normalize ();
+
+  float fcoordinates[] =
+    { 	north[0], north[1], north[2],
+	east[0], east[1], east[2],
+	down[0], down[1], down[2] };
+
+  float3matrix coordinates ( fcoordinates);
+  quaternion<ftype> q;
+  q.from_rotation_matrix ( coordinates);
+
+  quaternion<ftype> decl_comp; // magnetic declination
+  decl_comp.from_euler( ZERO, ZERO, ATAN2( expected_nav_induction[EAST], expected_nav_induction[NORTH]));
+  q = q * decl_comp;
+
+  eulerangle<ftype> e;
+  e = q;
+  set_from_euler( e.roll, e.pitch, e.yaw);
 }
 
 //! circling detection as AHRS_type::update_circling_state, on the Kalman turn rate
