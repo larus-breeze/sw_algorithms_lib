@@ -133,7 +133,6 @@ inline const FieldList& DataMeasurementCoordinates() {
       {"relpos_east", DType::f4, "relative position of 2nd GNSS antenna east"},
       {"relpos_down", DType::f4, "relative position of 2nd GNSS antenna down"},
       {"rel_heading", DType::f4, "relative heading between GNSS antennas"},
-      {"dummy_for_data_alignment", DType::u4, "data alignment dummy"},
   };
   return v;
 }
