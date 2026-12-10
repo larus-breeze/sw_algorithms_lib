@@ -104,6 +104,14 @@ void navigator_t::update_at_100Hz (
     speed_compensator_wind = external_wind;
 #endif
 
+#if INS_VEL_MAIN_AHRS
+  variometer.set_ins_vertical (
+      main_ahrs().get_velocity ()[DOWN],
+      main_ahrs().get_acceleration ()[DOWN], // gravity removed
+      main_ahrs().is_valid ()
+      );
+#endif
+
   variometer.update_at_100Hz (
       GNSS_velocity_3d,
       main_ahrs().get_nav_acceleration (), // body2nav * acc, gravity included
@@ -114,6 +122,15 @@ void navigator_t::update_at_100Hz (
       speed_compensator_wind,
       (GNSS_fix_type != 0)
       );
+
+#if INS_VEL_MAIN_AHRS
+  variometer.update_speed_compensation_ins_vel (
+      main_ahrs().get_velocity (),
+      main_ahrs().get_acceleration (), // bias-corrected, gravity removed
+      speed_compensator_wind,
+      main_ahrs().is_valid ()
+      );
+#endif
 }
 
 void navigator_t::update_GNSS_data (const D_GNSS_coordinates_t &coordinates)
@@ -287,5 +304,8 @@ void navigator_t::report_data( state_vector_t &d)
 
     for( unsigned i=0; i<3; ++i)
       d.speed_compensation[i]  	= variometer.get_speed_compensation(i);
+#if INS_VEL_MAIN_AHRS && REPORT_SPEED_COMPENSATION_INS_VEL
+    d.speed_compensation[1]	= variometer.get_speed_compensation(4); // type 5: ins_vel
+#endif
 #endif
 }

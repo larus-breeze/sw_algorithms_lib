@@ -44,6 +44,14 @@
 #include "HP_LP_fusion.h"
 #include "delay_line.h"
 
+#ifndef REPORT_SPEED_COMPENSATION_INS_VEL
+#define REPORT_SPEED_COMPENSATION_INS_VEL 0 //!< 1: speed_compensation[1] reports type 5 (ins_vel) instead of type 2
+#endif
+
+#ifndef UNCOMPENSATED_VARIO_FROM_INS_VEL
+#define UNCOMPENSATED_VARIO_FROM_INS_VEL 0 //!< 1: vertical speed and net vertical acceleration from ins_vel instead of KalmanVario_GNSS
+#endif
+
 //! this class is responsible for all glider flight data
 class variometer_t
 {
@@ -67,7 +75,11 @@ public:
     speed_compensation_INS_GNSS_1(0.0f),
     speed_compensation_kalman_2(0.0f),
     speed_compensation_energy_3(0.0f),
-    speed_compensation_projected_4(0.0f)
+    speed_compensation_projected_4(0.0f),
+    speed_compensation_ins_vel_5(0.0f),
+    ins_velocity_down(0.0f),
+    ins_acceleration_down(0.0f),
+    ins_vertical_valid(false)
   {
   };
 
@@ -89,6 +101,36 @@ public:
 	bool GNSS_fix_avaliable
     );
 
+    //! vertical channel from ins_vel, NED: velocity down, net acceleration down (gravity removed)
+    //! call @ 100 Hz before update_at_100Hz(), used with UNCOMPENSATED_VARIO_FROM_INS_VEL
+    void set_ins_vertical( float velocity_down, float acceleration_down, bool valid)
+    {
+      ins_velocity_down     = velocity_down;
+      ins_acceleration_down = acceleration_down;
+      ins_vertical_valid    = valid;
+    }
+
+    //! speed compensation type 5: ins_vel velocity and bias-corrected acceleration, call @ 100 Hz after update_at_100Hz()
+    void update_speed_compensation_ins_vel
+    (
+	const float3vector &ins_velocity,	// NED, GNSS-aided
+	const float3vector &ins_acceleration,	// NED, accelerometer bias and gravity removed
+	const float3vector &wind,		// speed compensator wind (circle average when circling)
+	bool ins_valid
+    )
+    {
+      if( ins_valid && ( GNSS_availability_counter > GNSS_FIX_EVALUATION_DELAY))
+	{
+	  // horizontal wind only: the vertical air motion is what the vario shall show
+	  float3vector air_velocity = ins_velocity;
+	  air_velocity[NORTH] -= wind[NORTH];
+	  air_velocity[EAST]  -= wind[EAST];
+	  speed_compensation_ins_vel_5 = air_velocity * ins_acceleration * RECIP_GRAVITY;
+	}
+      else
+	speed_compensation_ins_vel_5 = 0.0f;
+    }
+
     void reset(float pressure_altitude, float GNSS_altitude);
 
     float get_pressure_altitude( void) const;
@@ -108,8 +150,11 @@ public:
       case 2:
 	return speed_compensation_energy_3;
 	break;
-      default:
+      case 3:
 	return speed_compensation_projected_4;
+	break;
+      default:
+	return speed_compensation_ins_vel_5;
 	break;
       }
   }
@@ -126,7 +171,7 @@ public:
 
 	float get_vario_uncompensated_GNSS( void ) const
 	{
-	  return -KalmanVario_GNSS.get_x( KalmanVario_PVA_t::VARIO);
+	  return - vertical_velocity_down();
 	}
 
 	float get_vario_pressure( void ) const
@@ -147,7 +192,7 @@ public:
 
 	float get_effective_vertical_acceleration( void) const
 	{
-	  return KalmanVario_GNSS.get_x( KalmanVario_PVA_t::ACCELERATION_OBSERVED);
+	  return vertical_acceleration_down();
 	}
 
 	float get_active_vario( void) const
@@ -159,6 +204,21 @@ public:
 	}
 
 private:
+	bool use_ins_vertical( void) const
+	{
+	  return UNCOMPENSATED_VARIO_FROM_INS_VEL && ins_vertical_valid;
+	}
+	//! uncompensated vertical speed NED (positive = sinking)
+	float vertical_velocity_down( void) const
+	{
+	  return use_ins_vertical() ? ins_velocity_down : KalmanVario_GNSS.get_x( KalmanVario_PVA_t::VARIO);
+	}
+	//! net vertical acceleration NED, gravity removed
+	float vertical_acceleration_down( void) const
+	{
+	  return use_ins_vertical() ? ins_acceleration_down : KalmanVario_GNSS.get_x( KalmanVario_PVA_t::ACCELERATION_OBSERVED);
+	}
+
 	// filter systems for variometer
 	pt2<float,float> vario_averager_pressure;
 	pt2<float,float> vario_averager_GNSS;
@@ -181,6 +241,12 @@ private:
 	float speed_compensation_kalman_2;
 	float speed_compensation_energy_3;
 	float speed_compensation_projected_4;
+	float speed_compensation_ins_vel_5;
+
+	// vertical channel from ins_vel, see set_ins_vertical()
+	float ins_velocity_down;
+	float ins_acceleration_down;
+	bool  ins_vertical_valid;
 };
 
 #endif /* VARIOMETER_H_ */

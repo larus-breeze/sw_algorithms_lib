@@ -63,8 +63,8 @@ void variometer_t::update_at_100Hz (
 
       // 3d acceleration from the AHRS and from the vertical Kalman filter
       float3vector acceleration = ahrs_acceleration;
-      // the vertical component comes from the Kalman Vario, effective value without gravitation
-      acceleration[DOWN] = KalmanVario_GNSS.get_x ( KalmanVario_PVA_t::ACCELERATION_OBSERVED);
+      // the vertical component comes from the Kalman Vario or ins_vel, effective value without gravitation
+      acceleration[DOWN] = vertical_acceleration_down();
 
       // horizontal kalman filter for velocity and acceleration in the air- (not ground) system
       Kalman_v_a_observer_N.update ( gnss_velocity[NORTH] - speed_compensator_wind[NORTH], ahrs_acceleration[NORTH]);
@@ -84,7 +84,7 @@ void variometer_t::update_at_100Hz (
       speed_compensation_kalman_2 =
 	   (Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY) * Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION)
 	  + Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY) * Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION)
-	  + KalmanVario_GNSS.get_x (KalmanVario_PVA_t::VARIO) * KalmanVario_GNSS.get_x ( KalmanVario_PVA_t::ACCELERATION_OBSERVED))
+	  + vertical_velocity_down() * vertical_acceleration_down())
 	  * RECIP_GRAVITY;
 
       // speed compensation type 3 comes from the derivative of the specific energy
@@ -94,12 +94,12 @@ void variometer_t::update_at_100Hz (
       float3vector kalman_air_velocity;
       kalman_air_velocity[NORTH] = Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY);
       kalman_air_velocity[EAST]  = Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY);
-      kalman_air_velocity[DOWN]  = KalmanVario_GNSS.get_x (  	   KalmanVario_PVA_t::VARIO);
+      kalman_air_velocity[DOWN]  = vertical_velocity_down();
       float air_velocity_projected = kalman_air_velocity * heading_vector;
 
       acceleration[NORTH] = Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION);
       acceleration[EAST]  = Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION);
-      acceleration[DOWN]  = KalmanVario_GNSS.get_x (	    KalmanVario_PVA_t::ACCELERATION_OBSERVED);
+      acceleration[DOWN]  = vertical_acceleration_down();
       float acceleration_projected = acceleration * heading_vector;
 
       speed_compensation_projected_4 = air_velocity_projected * acceleration_projected * RECIP_GRAVITY;
@@ -110,7 +110,7 @@ void variometer_t::update_at_100Hz (
       // keep this as a reference
       // GNSS_INS_speedcomp_fusioner.respond( 0.5 * (speed_compensation_INS_GNSS_1 + speed_compensation_kalman_2), speed_compensation_energy_3);
 
-      vario_averager_GNSS.respond ( GNSS_INS_speedcomp_fusioner.get_value() - KalmanVario_GNSS.get_x( KalmanVario_PVA_t::VARIO));
+      vario_averager_GNSS.respond ( GNSS_INS_speedcomp_fusioner.get_value() - vertical_velocity_down());
     }
 }
 
