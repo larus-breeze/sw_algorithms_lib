@@ -304,8 +304,5 @@ void navigator_t::report_data( state_vector_t &d)
 
     for( unsigned i=0; i<3; ++i)
       d.speed_compensation[i]  	= variometer.get_speed_compensation(i);
-#if INS_VEL_MAIN_AHRS && REPORT_SPEED_COMPENSATION_INS_VEL
-    d.speed_compensation[1]	= variometer.get_speed_compensation(4); // type 5: ins_vel
-#endif
 #endif
 }

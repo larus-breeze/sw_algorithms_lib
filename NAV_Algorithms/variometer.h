@@ -44,10 +44,6 @@
 #include "HP_LP_fusion.h"
 #include "delay_line.h"
 
-#ifndef REPORT_SPEED_COMPENSATION_INS_VEL
-#define REPORT_SPEED_COMPENSATION_INS_VEL 0 //!< 1: speed_compensation[1] reports type 5 (ins_vel) instead of type 2
-#endif
-
 #ifndef UNCOMPENSATED_VARIO_FROM_INS_VEL
 #define UNCOMPENSATED_VARIO_FROM_INS_VEL 0 //!< 1: vertical speed and net vertical acceleration from ins_vel instead of KalmanVario_GNSS
 #endif
@@ -172,6 +168,12 @@ public:
 	float get_vario_uncompensated_GNSS( void ) const
 	{
 	  return - vertical_velocity_down();
+	}
+
+	//! uncompensated vario from the ins_vel vertical velocity, regardless of UNCOMPENSATED_VARIO_FROM_INS_VEL
+	float get_vario_uncompensated_ins( void ) const
+	{
+	  return - ins_velocity_down;
 	}
 
 	float get_vario_pressure( void ) const

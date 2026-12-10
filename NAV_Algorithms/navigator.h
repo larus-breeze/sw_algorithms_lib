@@ -323,6 +323,10 @@ public:
     return body_gyro;
   }
 
+  const variometer_t & get_variometer( void) const
+  {
+    return variometer;
+  }
 
 private:
   float3vector		body_acceleration;

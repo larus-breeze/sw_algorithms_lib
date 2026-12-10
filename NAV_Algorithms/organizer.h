@@ -148,6 +148,11 @@ public:
       observations.supply_voltage = supply_voltage;
     }
 
+    const navigator_t & get_navigator( void) const
+    {
+      return navigator;
+    }
+
     void cleanup_after_landing( void)
     {
       navigator.cleanup_after_landing();
