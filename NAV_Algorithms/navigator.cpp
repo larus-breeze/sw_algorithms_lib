@@ -123,6 +123,21 @@ void navigator_t::update_at_100Hz (
       (GNSS_fix_type != 0)
       );
 
+  {
+    // both use the KalmanVario vertical channel, so it cancels in the learning error
+    float TE_vario_unfiltered = variometer.get_vario_uncompensated_GNSS() + variometer.get_speed_compensation_GNSS();
+    flight_state_t state = main_ahrs().get_circling_state();
+    bool learning_allowed = airborne_detector.is_airborne() && ( GNSS_fix_type != 0)
+	&& ( state == STRAIGHT_FLIGHT || state == CIRCLING);
+    netto_vario.update(
+	- variometer.get_vario_uncompensated_GNSS(),
+	main_ahrs().get_body2nav(),
+	TAS, IAS,
+	main_ahrs().get_G_load() * RECIP_GRAVITY,
+	TE_vario_unfiltered,
+	learning_allowed);
+  }
+
 #if INS_VEL_MAIN_AHRS
   variometer.update_speed_compensation_ins_vel (
       main_ahrs().get_velocity (),

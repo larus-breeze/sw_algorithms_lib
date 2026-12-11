@@ -38,6 +38,7 @@
 #include "wind_observer.h"
 #include "magnetic_model.h"
 #include "AHRS_ins_vel.h"
+#include "netto_vario.h"
 
 //! navigator runs a second AHRS "ahrs_magnetic": AHRS_type for development,
 //! or AHRS_ins_vel_t (which with INS_VEL_MAIN_AHRS is the main AHRS)
@@ -328,6 +329,16 @@ public:
     return variometer;
   }
 
+  float3vector get_speed_compensator_wind( void) const
+  {
+    return internal_wind_observer.get_speed_compensator_wind();
+  }
+
+  const netto_vario_t & get_netto_vario( void) const
+  {
+    return netto_vario;
+  }
+
 private:
   float3vector		body_acceleration;
   float3vector		body_gyro;
@@ -343,6 +354,7 @@ private:
 #endif
   atmosphere_t 		atmosphere;
   variometer_t 		variometer;
+  netto_vario_t		netto_vario;	//!< experimental kinematic netto vario
   wind_oberserver_t 	internal_wind_observer;
   wind_oberserver_t 	user_wind_observer;
   airborne_detector_t	airborne_detector;
