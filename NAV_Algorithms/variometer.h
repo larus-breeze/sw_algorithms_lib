@@ -67,12 +67,14 @@ public:
     Kalman_v_a_observer_N(),
     Kalman_v_a_observer_E(),
     GNSS_INS_speedcomp_fusioner(SPEED_COMPENSATION_FUSIONER_FEEDBACK),
+    pressure_speedcomp_fusioner(SPEED_COMPENSATION_FUSIONER_FEEDBACK),
     GNSS_availability_counter(0),
     speed_compensation_INS_GNSS_1(0.0f),
     speed_compensation_kalman_2(0.0f),
     speed_compensation_energy_3(0.0f),
     speed_compensation_projected_4(0.0f),
     speed_compensation_ins_vel_5(0.0f),
+    vario_pressure_unfiltered(0.0f),
     ins_velocity_down(0.0f),
     ins_acceleration_down(0.0f),
     ins_vertical_valid(false)
@@ -92,7 +94,7 @@ public:
 	const float3vector &heading_vector,
 	float GNSS_altitude,
 	float pressure_altitude,
-	float IAS,
+	float TAS,
 	const float3vector &wind_average,
 	bool GNSS_fix_avaliable
     );
@@ -155,9 +157,10 @@ public:
       }
   }
 
+	//! speed compensation of the pressure vario: TAS * inertial acceleration, low frequencies from d/dt( TAS^2 / 2g)
 	float get_speed_compensation_IAS( void ) const
 	{
-	  return pressure_vario_differentiator.get_value();
+	  return pressure_speedcomp_fusioner.get_value();
 	}
 
 	float get_speed_compensation_GNSS( void ) const
@@ -174,6 +177,12 @@ public:
 	float get_vario_uncompensated_ins( void ) const
 	{
 	  return - ins_velocity_down;
+	}
+
+	//! pressure vario before vario_averager_pressure
+	float get_vario_pressure_unfiltered( void ) const
+	{
+	  return vario_pressure_unfiltered;
 	}
 
 	float get_vario_pressure( void ) const
@@ -236,6 +245,7 @@ private:
 	Kalman_V_A_Aoff_observer_t Kalman_v_a_observer_N;
 	Kalman_V_A_Aoff_observer_t Kalman_v_a_observer_E;
 	HP_LP_fusion <float, float> GNSS_INS_speedcomp_fusioner;
+	HP_LP_fusion <float, float> pressure_speedcomp_fusioner;
 	unsigned GNSS_availability_counter;
 
 	// variometer-related signals
@@ -244,6 +254,7 @@ private:
 	float speed_compensation_energy_3;
 	float speed_compensation_projected_4;
 	float speed_compensation_ins_vel_5;
+	float vario_pressure_unfiltered;
 
 	// vertical channel from ins_vel, see set_ins_vertical()
 	float ins_velocity_down;

@@ -118,7 +118,7 @@ void navigator_t::update_at_100Hz (
       heading_vector,
       GNSS_negative_altitude,
       atmosphere.get_negative_pressure_altitude(),
-      IAS,
+      TAS,
       speed_compensator_wind,
       (GNSS_fix_type != 0)
       );

@@ -33,7 +33,7 @@ void variometer_t::update_at_100Hz (
     const float3vector &heading_vector,
     float GNSS_negative_altitude,
     float negative_pressure_altitude,
-    float IAS,
+    float TAS,
     const float3vector &speed_compensator_wind,
     bool GNSS_fix_available
   )
@@ -52,8 +52,16 @@ void variometer_t::update_at_100Hz (
   float vario_uncompensated_pressure = KalmanVario_pressure.update (
       negative_pressure_altitude, ahrs_acceleration[DOWN]);
 #endif
-  float speed_compensation_IAS = kinetic_energy_differentiator.respond ( IAS * IAS * ONE_DIV_BY_GRAVITY_TIMES_2);
-  vario_averager_pressure.respond ( speed_compensation_IAS - vario_uncompensated_pressure); // -> positive on positive energy gain
+  // d/dt( TAS^2 / 2g) alone picks up every horizontal gust ( TAS * d gust/dt / g), so it only provides
+  // the low frequencies. The high frequencies come from TAS * inertial acceleration along the body x axis,
+  // which gusts do not affect; its accelerometer bias is constant along the body axis and removed by the fusion.
+  float3vector inertial_acceleration = ahrs_acceleration; // NAV frame, gravity included
+  inertial_acceleration[DOWN] += GRAVITY;
+  float speed_compensation_inertial = TAS * ( inertial_acceleration * heading_vector) * RECIP_GRAVITY;
+  float speed_compensation_energy   = kinetic_energy_differentiator.respond ( TAS * TAS * ONE_DIV_BY_GRAVITY_TIMES_2);
+  pressure_speedcomp_fusioner.respond( speed_compensation_inertial, speed_compensation_energy);
+  vario_pressure_unfiltered = pressure_speedcomp_fusioner.get_value() - vario_uncompensated_pressure; // -> positive on positive energy gain
+  vario_averager_pressure.respond ( vario_pressure_unfiltered);
 
   // prepare GNSS vario data if we have a stable sat fix
   if ( GNSS_availability_counter > GNSS_FIX_EVALUATION_DELAY)
