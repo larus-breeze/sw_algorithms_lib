@@ -15,6 +15,7 @@
 #include "ascii_support.h"
 #include "abstract_EEPROM_storage.h"
 #include "flexible_log_file.h"
+#include "CRC32.h"
 
 // ---- environment stubs --------------------------------------------------
 EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> permanent_data_file;
@@ -80,21 +81,38 @@ static void test_eeprom_file_system( void)
   check( corrupted.retrieve_data( ACCELEROMETER_CALIBRATION, 6, read_back), "EEPROM: newer entry still valid after corrupting an older one");
 }
 
+static void test_crc32( void)
+{
+  // STM32F4 CRC unit (CRC-32/MPEG-2, fed word by word): reference value for the word 0x12345678
+  CRC32 crc;
+  crc.update( 0x12345678);
+  check( crc.get_value() == 0xDF8A8A2B, "CRC32: STM32 reference value");
+}
+
 static void test_log_record_headers( void)
 {
   test_log_file_t log;
   uint32_t data[3] = { 1, 2, 3 };
+
+  // format version 1: CRC16 over the record header only
   log_words = 0;
   log.append_record( (flexible_log_file_record_type)7, data, 3);
-  check( flexible_log_file_t::verify_record_get_size( log_buffer[0]) == 3, "log: record size");
-  check( flexible_log_file_t::verify_record_get_size( log_buffer[0] ^ 0x00010000) == 0, "log: corrupted CRC rejected");
+  check( log_words == 4, "log v1: header + data written");
+  check( flexible_log_file_t::verify_record_get_size( log_buffer) == 3, "log v1: record size");
+  log_buffer[0] ^= 0x00010000;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer) == 0, "log v1: corrupted CRC rejected");
 
-  static uint32_t long_data[300]; // more than 254 words -> extended record
+  // format version 2: CRC32 over header and data, folded to 16 bits
   log_words = 0;
-  log.append_record( EEPROM_FILE, long_data, 300);
-  check( flexible_log_file_t::verify_record_get_size( log_buffer[0]) == 255, "log: extended record marker");
-  check( flexible_log_file_t::verify_extended_record_get_size( log_buffer[0], log_buffer[1], log_buffer[2]) == 300, "log: extended record size");
-  check( log_buffer[1] == EEPROM_FILE, "log: extended record id");
+  log.append_record( EEPROM_FILE, data, 3, 2);
+  // expected header computed independently (bitwise CRC-32/MPEG-2 over the words 0x0000040B, 1, 2, 3)
+  check( log_buffer[0] == 0x0569040B, "log v2: header with CRC as written by the format");
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 3, "log v2: record size");
+  log_buffer[2] ^= 1;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 0, "log v2: corrupted data rejected");
+  log_buffer[2] ^= 1;
+  log_buffer[0] ^= 0x00010000;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 0, "log v2: corrupted CRC rejected");
 }
 
 static void test_quaternion( void)
@@ -146,6 +164,7 @@ static void test_ascii_formatting( void)
 int main( void)
 {
   test_eeprom_file_system();
+  test_crc32();
   test_log_record_headers();
   test_quaternion();
   test_least_square_fit();
