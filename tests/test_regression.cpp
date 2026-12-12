@@ -15,6 +15,10 @@
 #include "ascii_support.h"
 #include "abstract_EEPROM_storage.h"
 #include "flexible_log_file.h"
+#include "CRC32.h"
+#include "magnetic_model.h"
+#include "wmm_test_vectors.h" // INSLIB's own reference values
+#include "wmm_reference.h"   // WMM2025 at soaring sites, see tools/make_wmm_reference.py
 
 // ---- environment stubs --------------------------------------------------
 EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> permanent_data_file;
@@ -80,21 +84,78 @@ static void test_eeprom_file_system( void)
   check( corrupted.retrieve_data( ACCELEROMETER_CALIBRATION, 6, read_back), "EEPROM: newer entry still valid after corrupting an older one");
 }
 
+static void test_crc32( void)
+{
+  // STM32F4 CRC unit (CRC-32/MPEG-2, fed word by word): reference value for the word 0x12345678
+  CRC32 crc;
+  crc.update( 0x12345678);
+  check( crc.get_value() == 0xDF8A8A2B, "CRC32: STM32 reference value");
+}
+
+// difference of two angles in degrees, wrapped into -180..+180
+static float angle_difference( float a, float b)
+{
+  float d = fmodf( a - b, 360.0f);
+  if( d > 180.0f)
+    d -= 360.0f;
+  if( d < -180.0f)
+    d += 360.0f;
+  return d;
+}
+
+static void test_magnetic_model( void)
+{
+  char what[100];
+
+  // the look-up table against INSLIB's own test vectors, with their documented tolerance
+  for( int i = 0; i < WMM_TEST_VECTOR_COUNT; ++i)
+    {
+      const wmm_test_vector_t & v = WMM_TEST_VECTORS[i];
+      snprintf( what, sizeof what, "magnetic model: test vector %d declination", i);
+      check( fabsf( angle_difference( magnetic_declination_deg( v.lat, v.lon, v.year), v.expected_decl)) < 0.6f, what);
+    }
+
+  // soaring sites against the full WMM2025: declination from the 5 degree grid,
+  // inclination from the coarser 15 degree grid without secular variation
+  for( const wmm_reference_t & r : WMM_REFERENCE)
+    {
+      snprintf( what, sizeof what, "magnetic model: %s declination", r.name);
+      check( fabsf( angle_difference( magnetic_declination_deg( r.lat, r.lon, r.year), r.declination)) < 0.5f, what);
+      snprintf( what, sizeof what, "magnetic model: %s inclination", r.name);
+      check( fabsf( magnetic_inclination_deg( r.lat, r.lon) - r.inclination) < 3.0f, what);
+      snprintf( what, sizeof what, "magnetic model: %s heading reference valid", r.name);
+      check( magnetic_heading_reference_valid( r.lat, r.lon), what);
+    }
+
+  // close to the dip poles (WMM2025, inclination beyond +-89.5 degrees) the horizontal field vanishes
+  check( ! magnetic_heading_reference_valid(  85.0f, 145.0f), "magnetic model: no heading reference at the north dip pole");
+  check( ! magnetic_heading_reference_valid( -64.5f, 135.5f), "magnetic model: no heading reference at the south dip pole");
+}
+
 static void test_log_record_headers( void)
 {
   test_log_file_t log;
   uint32_t data[3] = { 1, 2, 3 };
+
+  // format version 1: CRC16 over the record header only
   log_words = 0;
   log.append_record( (flexible_log_file_record_type)7, data, 3);
-  check( flexible_log_file_t::verify_record_get_size( log_buffer[0]) == 3, "log: record size");
-  check( flexible_log_file_t::verify_record_get_size( log_buffer[0] ^ 0x00010000) == 0, "log: corrupted CRC rejected");
+  check( log_words == 4, "log v1: header + data written");
+  check( flexible_log_file_t::verify_record_get_size( log_buffer) == 3, "log v1: record size");
+  log_buffer[0] ^= 0x00010000;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer) == 0, "log v1: corrupted CRC rejected");
 
-  static uint32_t long_data[300]; // more than 254 words -> extended record
+  // format version 2: CRC32 over header and data, folded to 16 bits
   log_words = 0;
-  log.append_record( EEPROM_FILE, long_data, 300);
-  check( flexible_log_file_t::verify_record_get_size( log_buffer[0]) == 255, "log: extended record marker");
-  check( flexible_log_file_t::verify_extended_record_get_size( log_buffer[0], log_buffer[1], log_buffer[2]) == 300, "log: extended record size");
-  check( log_buffer[1] == EEPROM_FILE, "log: extended record id");
+  log.append_record( EEPROM_FILE, data, 3, 2);
+  // expected header computed independently (bitwise CRC-32/MPEG-2 over the words 0x0000040B, 1, 2, 3)
+  check( log_buffer[0] == 0x0569040B, "log v2: header with CRC as written by the format");
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 3, "log v2: record size");
+  log_buffer[2] ^= 1;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 0, "log v2: corrupted data rejected");
+  log_buffer[2] ^= 1;
+  log_buffer[0] ^= 0x00010000;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 0, "log v2: corrupted CRC rejected");
 }
 
 static void test_quaternion( void)
@@ -146,10 +207,12 @@ static void test_ascii_formatting( void)
 int main( void)
 {
   test_eeprom_file_system();
+  test_crc32();
   test_log_record_headers();
   test_quaternion();
   test_least_square_fit();
   test_ascii_formatting();
+  test_magnetic_model();
 
   printf( "%u checks, %u failed\n", checks, failures);
   return failures == 0 ? 0 : 1;

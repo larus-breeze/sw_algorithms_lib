@@ -1,4 +1,4 @@
-#if defined( __ARM_ARCH) // ARM CORTEX M
+#if defined( __ARM_ARCH) && ! defined( CRC32_SOFTWARE) // ARM CORTEX M: hardware CRC unit, see sw_sensor
 #else
 
 #include "CRC32.h"
