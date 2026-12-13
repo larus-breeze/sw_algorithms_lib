@@ -125,6 +125,8 @@ void navigator_t::update_at_100Hz (
       (GNSS_fix_type != 0)
       );
 
+  pressure_vario.update ( - atmosphere.get_negative_pressure_altitude(), TAS);
+
 #if BLIND_2ND_AHRS
   variometer.update_pressure_vario (
       atmosphere.get_negative_pressure_altitude(),

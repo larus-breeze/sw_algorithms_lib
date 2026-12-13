@@ -39,6 +39,7 @@
 #include "magnetic_model.h"
 #include "AHRS_ins_vel.h"
 #include "netto_vario.h"
+#include "pressure_vario.h"
 
 //! navigator runs a second AHRS "ahrs_magnetic": AHRS_type for development,
 //! or AHRS_ins_vel_t (which with INS_VEL_MAIN_AHRS is the main AHRS)
@@ -113,6 +114,7 @@ public:
   void tune(void)
   {
     variometer.tune();
+    pressure_vario.tune( PURE_PRESSURE_VARIO_T63);
     vario_integrator.tune( SLOW_SAMPLING_TIME / configuration( VARIO_INT_TC) );
     user_wind_observer.tune();
 #if NAV_RUN_AHRS_TYPE
@@ -348,6 +350,11 @@ public:
     return netto_vario;
   }
 
+  const pressure_vario_t & get_pressure_vario( void) const
+  {
+    return pressure_vario;
+  }
+
 private:
   float3vector		body_acceleration;
   float3vector		body_gyro;
@@ -364,6 +371,7 @@ private:
   atmosphere_t 		atmosphere;
   variometer_t 		variometer;
   netto_vario_t		netto_vario;	//!< experimental kinematic netto vario
+  pressure_vario_t	pressure_vario;	//!< old-fashioned pure pressure vario, for comparison
   wind_oberserver_t 	internal_wind_observer;
   wind_oberserver_t 	user_wind_observer;
   airborne_detector_t	airborne_detector;
