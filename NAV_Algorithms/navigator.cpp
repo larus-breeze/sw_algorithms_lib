@@ -45,7 +45,11 @@ void navigator_t::update_at_100Hz (
       GNSS_acceleration,
     GNSS_heading,
     GNSS_fix_type == (SAT_FIX | SAT_HEADING),
+#if BLIND_2ND_AHRS
+    TAS > 0.01f ? TAS : 0.01f); // TAS > 0 selects the GNSS-free update_blind()
+#else
     -1.0f); // switch to GNSS-based AHRS
+#endif
 #endif
 
 #if NAV_SECOND_AHRS
@@ -117,11 +121,23 @@ void navigator_t::update_at_100Hz (
       main_ahrs().get_nav_acceleration (), // body2nav * acc, gravity included
       heading_vector,
       GNSS_negative_altitude,
-      atmosphere.get_negative_pressure_altitude(),
-      TAS,
       speed_compensator_wind,
       (GNSS_fix_type != 0)
       );
+
+#if BLIND_2ND_AHRS
+  variometer.update_pressure_vario (
+      atmosphere.get_negative_pressure_altitude(),
+      second_ahrs().get_nav_acceleration (),
+      second_ahrs().get_orientation (),
+      TAS);
+#else
+  variometer.update_pressure_vario (
+      atmosphere.get_negative_pressure_altitude(),
+      main_ahrs().get_nav_acceleration (),
+      heading_vector,
+      TAS);
+#endif
 
   {
     // both use the KalmanVario vertical channel, so it cancels in the learning error

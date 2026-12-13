@@ -93,10 +93,17 @@ public:
 	const float3vector &ahrs_acceleration,
 	const float3vector &heading_vector,
 	float GNSS_altitude,
-	float pressure_altitude,
-	float TAS,
 	const float3vector &wind_average,
 	bool GNSS_fix_avaliable
+    );
+
+    //! pressure vario, call @ 100 Hz; the AHRS signals may come from a GNSS-free AHRS
+    void update_pressure_vario
+    (
+	float negative_pressure_altitude,
+	const float3vector &ahrs_acceleration,	// NAV frame, gravity included
+	const float3vector &heading_vector,	// body x axis in NAV frame
+	float TAS
     );
 
     //! vertical channel from ins_vel, NED: velocity down, net acceleration down (gravity removed)

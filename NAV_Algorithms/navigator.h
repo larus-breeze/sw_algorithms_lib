@@ -48,6 +48,15 @@
 //! Not in the hardware build with INS_VEL_MAIN_AHRS: ins_vel is the only AHRS.
 #define NAV_RUN_AHRS_TYPE ( DEVELOPMENT_ADDITIONS || ! INS_VEL_MAIN_AHRS)
 
+//! experimental: AHRS_type "ahrs" runs GNSS-free (update_blind) as the second AHRS
+//! and feeds the pressure vario, which then needs no GNSS at all
+#ifndef BLIND_2ND_AHRS
+#define BLIND_2ND_AHRS 0
+#endif
+#if BLIND_2ND_AHRS && ! ( INS_VEL_MAIN_AHRS && NAV_RUN_AHRS_TYPE)
+#error "BLIND_2ND_AHRS needs INS_VEL_MAIN_AHRS and AHRS_type running as the second AHRS"
+#endif
+
 //! organizes horizontal navigation, wind observation and variometer
 class navigator_t
 {

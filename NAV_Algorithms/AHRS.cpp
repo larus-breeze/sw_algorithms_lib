@@ -200,8 +200,8 @@ AHRS_type::update (const float3vector &gyro, const float3vector &acc,
   else
     {
 	handle_magnetic_induction (mag, external_mag, external_mag_valid, gyro, false);
-	update_compass( gyro, acc, GNSS_acceleration);
-	//	update_blind( gyro, acc, mag, TAS);
+	update_blind( gyro, acc, mag, TAS); // no GNSS: IMU, magnetometer and TAS only
+	//	update_compass( gyro, acc, GNSS_acceleration);
 	//	update_experimental(gyro, acc, GNSS_acceleration);
     }
 }
