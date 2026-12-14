@@ -48,6 +48,14 @@
 #define UNCOMPENSATED_VARIO_FROM_INS_VEL 0 //!< 1: vertical speed and net vertical acceleration from ins_vel instead of KalmanVario_GNSS
 #endif
 
+#ifndef KALMAN_VARIO_UDU
+#define KALMAN_VARIO_UDU 0 //!< 1: run KalmanVario_UDU_t (time-varying gain) next to KalmanVario_GNSS, for comparison only
+#endif
+
+#if KALMAN_VARIO_UDU
+#include "KalmanVario_UDU.h"
+#endif
+
 //! this class is responsible for all glider flight data
 class variometer_t
 {
@@ -85,7 +93,37 @@ public:
   {
     vario_averager_pressure.tune( FAST_SAMPLING_TIME / configuration( VARIO_P_TC));
     vario_averager_GNSS.tune( FAST_SAMPLING_TIME / configuration( VARIO_TC));
+#if KALMAN_VARIO_UDU
+    // same GNSS delay as the AHRS delay lines (10 ms per tap)
+    KalmanVario_UDU.set_GNSS_delay_ms( 10 * ( configuration( GNSS_CONFIGURATION) > (float)GNSS_M9N
+					     ? D_GNSS_GNSS_DELAY : SINGLE_GNSS_DELAY));
+#endif
   }
+
+#if KALMAN_VARIO_UDU
+    //! experimental GNSS vertical channel with time-varying gain, call @ 100 Hz
+    void update_KalmanVario_UDU(
+	float ahrs_acceleration_down,	// NAV frame, gravity included
+	bool GNSS_new,			// new GNSS epoch since the last call
+	bool GNSS_fix,
+	float GNSS_negative_altitude,
+	float GNSS_velocity_down,
+	float GNSS_speed_accuracy)
+    {
+      KalmanVario_UDU.update( ahrs_acceleration_down, GNSS_new, GNSS_fix,
+			      GNSS_negative_altitude, GNSS_velocity_down, GNSS_speed_accuracy);
+    }
+    //! uncompensated vario, positive = climbing, 0 if not initialized
+    float get_vario_uncompensated_UDU( void) const
+    {
+      return KalmanVario_UDU.is_valid() ? - KalmanVario_UDU.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) : 0.0f;
+    }
+    //! estimated correction of the vertical acceleration, m/s^2
+    float get_acceleration_correction_UDU( void) const
+    {
+      return KalmanVario_UDU.get_x( KalmanVario_UDU_t::ACCELERATION_CORRECTION);
+    }
+#endif
 
     void update_at_100Hz
     (
@@ -242,6 +280,9 @@ private:
 	pt2<float,float> vario_averager_GNSS;
 	differentiator<float,float>kinetic_energy_differentiator;
 	KalmanVario_PVA_t KalmanVario_GNSS;
+#if KALMAN_VARIO_UDU
+	KalmanVario_UDU_t KalmanVario_UDU;
+#endif
 
 	differentiator<float,float>specific_energy_differentiator;
 #if USE_OLD_FASHIONED_PRESSURE_VARIO

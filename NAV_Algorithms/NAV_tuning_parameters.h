@@ -37,7 +37,7 @@
 
 #define D_GNSS_GNSS_DELAY		8
 #define D_GNSS_HEADING_DELAY		8
-#define SINGLE_GNSS_DELAY		30
+#define SINGLE_GNSS_DELAY		7  // M9N velocity latency measured 60..70 ms (vertical) on three aircraft
 #define MAX_GNSS_DELAY			30
 #define MINIMUM_HORIZONTAL_ACCELERATION_AHRS 1.5f
 

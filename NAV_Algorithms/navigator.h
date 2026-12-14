@@ -101,6 +101,9 @@ public:
 #if INS_VEL_2ND_AHRS
 	 , GNSS_velocity_new( false)
 #endif
+#if KALMAN_VARIO_UDU
+	 , GNSS_new_for_vario( false)
+#endif
   {
 #if INS_VEL_MAIN_AHRS
     // only the main AHRS may feed the shared compass calibrators
@@ -399,6 +402,9 @@ private:
   float3vector 		instant_wind;
 #if INS_VEL_2ND_AHRS
   bool			GNSS_velocity_new; //!< fresh GNSS velocity for ahrs_magnetic
+#endif
+#if KALMAN_VARIO_UDU
+  bool			GNSS_new_for_vario; //!< fresh GNSS epoch for the KalmanVario_UDU
 #endif
 
   // main_ahrs(): attitude, flight state, averagers, magnetometer calibration
