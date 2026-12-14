@@ -30,7 +30,7 @@
 #include "trigger.h"
 
 typedef double evaluation_type;
-typedef uint64_t measurement_type;
+typedef int64_t measurement_type; // signed: GNSS altitude may be < 0
 
 #define ALTITUDE_TRIGGER_HYSTERESIS	50.0f
 #define MAX_ALLOWED_SLOPE_VARIANCE	1e-8 // 3e-9

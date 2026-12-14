@@ -1,7 +1,7 @@
-#include "embedded_math.h"
-
 #ifndef GENERIC_ALGORITHMS_MEAN_AND_VARIANCE_FINDER_H_
 #define GENERIC_ALGORITHMS_MEAN_AND_VARIANCE_FINDER_H_
+
+#include "embedded_math.h"
 
 //! generic statistics class for average and variance data
 template <class sample_data>class mean_and_variance_finder_t
@@ -28,14 +28,21 @@ public:
   {
     return samples;
   }
-  float get_mean( void) const
+  //! 0 without samples
+  sample_data get_mean( void) const
   {
+    if( samples == 0)
+      return sample_data();
     return sum / samples;
   }
-  float get_variance( void) const
+  //! 0 with less than two samples, never negative
+  sample_data get_variance( void) const
   {
+    if( samples < 2)
+      return sample_data();
     sample_data mean = sum / samples;
-    return square_sum / samples - mean * mean;
+    sample_data variance = square_sum / samples - mean * mean;
+    return variance > sample_data() ? variance : sample_data(); // rounding
   }
 
 private:

@@ -25,18 +25,21 @@
 #ifndef PT2_H_
 #define PT2_H_
 
-#include <ringbuffer.h>
 #include "embedded_math.h"
 
 // butterworth filter prototype parameters at Fcutoff/Fsampling = 0.25
 // B coefficients -> nominator
 // A coefficients -> DE-nominator, A0 = 1
-#define B0 0.292893218813452
-#define B1 0.585786437626905
-#define B2 0.292893218813452
-#define A1 ZERO
-#define A2 0.171572875253810
-#define DESIGN_FREQUENCY 0.25
+// no macros: B0 etc. collide with <termios.h>
+namespace pt2_prototype
+{
+  constexpr double B0 = 0.292893218813452;
+  constexpr double B1 = 0.585786437626905;
+  constexpr double B2 = 0.292893218813452;
+  constexpr double A1 = 0.0;
+  constexpr double A2 = 0.171572875253810;
+  constexpr double DESIGN_FREQUENCY = 0.25;
+}
 
 //! Second order IIR filter
 template <class datatype, class basetype> class pt2
@@ -52,6 +55,7 @@ public:
 	}
 	void tune( basetype f_cutoff)
 	{
+		using namespace pt2_prototype;
 		basetype delta = SIN( M_PI * (DESIGN_FREQUENCY - f_cutoff)) / SIN( M_PI * (f_cutoff + DESIGN_FREQUENCY));
 		basetype a0x = A2 * SQR(delta) - A1 + ONE;
 		basetype a1x = -2.0 * delta * A2 + (SQR(delta) + ONE) * A1 - 2.0 * delta;
@@ -80,9 +84,9 @@ public:
 		very_old = old = present_input * tuning;
 		input = output = present_input;
 	}
-	datatype respond( const datatype &input)
+	datatype respond( const datatype &present_input)
 	{
-		this->input=input;;
+		input = present_input;
 		datatype x = input - old * a1 - very_old * a2;
 		output = x * b0 + old * b1 + very_old * b2;
 		very_old = old;

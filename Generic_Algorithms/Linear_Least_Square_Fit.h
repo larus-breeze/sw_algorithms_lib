@@ -25,8 +25,8 @@
 #ifndef LINEAR_LEAST_SQUARE_FIT_H_
 #define LINEAR_LEAST_SQUARE_FIT_H_
 
+#include <stdint.h>
 #include "embedded_math.h"
-#include "NAV_tuning_parameters.h" // LEAST_SQUARE_FIT_MIN_X_AC_POWER
 
 //! maintains result and precision data from a linear least square fit
 template<typename sample_type>
@@ -96,7 +96,7 @@ template<typename sample_type, typename evaluation_type=sample_type>
       evaluation_type x_mean = (evaluation_type)sum_x * inv_n;
       evaluation_type Qx = (evaluation_type)sum_xx - inv_n * sum_x * sum_x;
 
-      if( Qx < LEAST_SQUARE_FIT_MIN_X_AC_POWER)
+      if( Qx < MIN_X_AC_POWER)
 	return false;
 
       evaluation_type invQx = (evaluation_type)ONE / Qx;
@@ -104,6 +104,8 @@ template<typename sample_type, typename evaluation_type=sample_type>
       evaluation_type Qxy = (evaluation_type)sum_xy - inv_n * sum_x * sum_y;
 
       evaluation_type Vyx = (Qy - Qxy * Qxy / Qx) / (n - TWO);
+      if( Vyx < (evaluation_type)ZERO) // rounding on (almost) perfectly linear data
+	Vyx = ZERO;
 
       b = Qxy * invQx;
       a = sum_y * inv_n - b * x_mean;
@@ -123,15 +125,24 @@ template<typename sample_type, typename evaluation_type=sample_type>
     {
       return (unsigned) n;
     }
+    //! 0 without samples
     sample_type get_mean_y( void) const
     {
+      if( not ( n > ZERO))
+	return sample_type();
       return sum_y / n;
     }
+    //! 0 without samples
     sample_type get_mean_x( void) const
     {
+      if( not ( n > ZERO))
+	return sample_type();
       return sum_x / n;
     }
   private:
+    //! minimum x variance * n for a meaningful slope
+    static constexpr float MIN_X_AC_POWER = 1.0f;
+
     sample_type sum_x;
     sample_type sum_y;
     sample_type sum_xx;

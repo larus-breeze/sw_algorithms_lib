@@ -53,7 +53,8 @@ public:
 	// set from a real C array; the compiler checks the length.
 	void set(const datatype (&src)[size])
 	{
-	    memcpy( e, src, size);
+	    for( int i=0; i < size; ++i)
+	      e[i]=src[i];
 	}
 
 	datatype scalar_multiply( const vector & right) const //!< scalar product
@@ -71,7 +72,7 @@ public:
 
 	vector vector_multiply( const vector & right) const //!< vector cross product -> vector
 	{
-	    assert( size == 3); // operation not defined for vectors of other size
+	    static_assert( size == 3, "cross product needs 3 dimensions");
 	    vector <datatype, size> tmp;
 	    tmp.e[0]=e[1]*right.e[2]-e[2]*right.e[1];
 	    tmp.e[1]=e[2]*right.e[0]-e[0]*right.e[2];
@@ -79,7 +80,7 @@ public:
 	    return tmp;
 	}
 
-	vector element_wise_multiply( const vector & right)
+	vector element_wise_multiply( const vector & right) const
 	{
 	  vector retv;
 
@@ -103,7 +104,7 @@ public:
 	void zero( void)
 	{
 		for( int i=0; i<size; ++i)
-			e[i]=0.0;
+			e[i]=ZERO;
 	}
 	vector & negate( void)
 	{
@@ -136,15 +137,18 @@ public:
 		assert( index < size);
 		return e[index];
 	};
-	const datatype operator []( int index) const
+	const datatype & operator []( const int index) const
 	{
-	  return e[index];
+		assert( index < size);
+		return e[index];
 	}
 
-	//! vector normalization
+	//! vector normalization, a zero vector has no direction and stays unchanged
 	void normalize( void)
 	{
 		datatype norm = abs();
+		if( not ( norm > (datatype)1e-30)) // also catches NaN, avoids division by zero
+		  return;
 		norm = ONE / norm;
 		*this *= norm;
 	}
@@ -195,45 +199,6 @@ template <class datatype, int size> vector <datatype, size> vector <datatype, si
 	tmp+=right;
 	return tmp;
 }
-
-#if 0 // presently unused
-
-//! operator times vector cross product returning vector
-template <class datatype, int size> vector <datatype, size> vector <datatype, size>::operator *( const vector <datatype, size> & right) const
-{
-	//	ASSERT( size == 3); // operation not defined for vectors of other size
-	vector <datatype, size> tmp;
-	tmp.e[0]=e[1]*right.e[2]-e[2]*right.e[1];
-	tmp.e[1]=e[2]*right.e[0]-e[0]*right.e[2];
-	tmp.e[2]=e[0]*right.e[1]-e[1]*right.e[0];
-	return tmp;
-}
-
-
-//! operator * (vector times scalar returning vector)
-template <class datatype, int size> vector <datatype, size> vector <datatype, size>::operator *( const double & right) const
-{
-	vector <datatype, size> tmp( *this);
-	tmp*=right;
-	return tmp;
-}
-
-//! operator *= (vector multiplied by scalar)
-template <class datatype, int size> vector <datatype, size> vector <datatype, size>::operator *=( const double & right)
-{
-	for( int i=0; i<size; ++i)
-		e[i]*=right;
-	return *this;
-}
-
-//! operator /= (vector divided by scalar returning vector)
-template <class datatype, int size> vector <datatype, size> vector <datatype, size>::operator /=( const double & right)
-{
-	for( int i=0; i<size; ++i)
-		e[i]/=right;
-	return *this;
-}
-#endif
 
 //! operator - (vector - vector returns vector)
 template <class datatype, int size> vector <datatype, size> vector <datatype, size>::operator -( const vector <datatype, size> & right) const
