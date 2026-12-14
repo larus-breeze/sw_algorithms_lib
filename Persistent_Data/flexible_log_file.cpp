@@ -42,6 +42,8 @@ uint32_t flexible_log_file_t::verify_record_get_size( uint32_t *record, uint32_t
   unsigned total_size_words;
 
   total_size_words = (record[0] >> 8) & 0xff;
+  if( total_size_words == 0) // the size includes the header word, 0 is never valid
+    return 0;
   data_size_words = total_size_words - 1;
 
   switch( version)
