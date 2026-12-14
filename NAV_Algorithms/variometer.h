@@ -64,6 +64,9 @@ public:
   :
     vario_averager_pressure( FAST_SAMPLING_TIME / configuration( VARIO_P_TC)),
     vario_averager_GNSS( FAST_SAMPLING_TIME / configuration( VARIO_TC)),
+#if KALMAN_VARIO_UDU
+    vario_averager_UDU( FAST_SAMPLING_TIME / configuration( VARIO_TC)),
+#endif
     kinetic_energy_differentiator( 1.0f, FAST_SAMPLING_TIME),
     KalmanVario_GNSS( 0.0f, 0.0f, 0.0f, - GRAVITY),
     specific_energy_differentiator( 1.0f, FAST_SAMPLING_TIME),
@@ -94,6 +97,7 @@ public:
     vario_averager_pressure.tune( FAST_SAMPLING_TIME / configuration( VARIO_P_TC));
     vario_averager_GNSS.tune( FAST_SAMPLING_TIME / configuration( VARIO_TC));
 #if KALMAN_VARIO_UDU
+    vario_averager_UDU.tune( FAST_SAMPLING_TIME / configuration( VARIO_TC));
     // same GNSS delay as the AHRS delay lines (10 ms per tap)
     KalmanVario_UDU.set_GNSS_delay_ms( 10 * ( configuration( GNSS_CONFIGURATION) > (float)GNSS_M9N
 					     ? D_GNSS_GNSS_DELAY : SINGLE_GNSS_DELAY));
@@ -101,7 +105,7 @@ public:
   }
 
 #if KALMAN_VARIO_UDU
-    //! experimental GNSS vertical channel with time-varying gain, call @ 100 Hz
+    //! experimental GNSS vertical channel with time-varying gain, call @ 100 Hz after update_at_100Hz()
     void update_KalmanVario_UDU(
 	float ahrs_acceleration_down,	// NAV frame, gravity included
 	bool GNSS_new,			// new GNSS epoch since the last call
@@ -112,6 +116,19 @@ public:
     {
       KalmanVario_UDU.update( ahrs_acceleration_down, GNSS_new, GNSS_fix,
 			      GNSS_negative_altitude, GNSS_velocity_down, GNSS_speed_accuracy);
+
+      // TEK vario: the same speed compensation as vario_averager_GNSS, gated the same way
+      if( KalmanVario_UDU.is_valid() && ( GNSS_availability_counter > GNSS_FIX_EVALUATION_DELAY))
+	vario_averager_UDU.respond( GNSS_INS_speedcomp_fusioner.get_value() + get_vario_uncompensated_UDU());
+    }
+    //! speed-compensated (TEK) vario from KalmanVario_UDU, VARIO_TC filtered,
+    //! with the same fallback to the pressure vario as get_active_vario()
+    float get_vario_UDU( void) const
+    {
+      if( GNSS_availability_counter < GNSS_FIX_USAGE_DELAY || ! KalmanVario_UDU.is_valid())
+	return vario_averager_pressure.get_output();
+      else
+	return vario_averager_UDU.get_output();
     }
     //! uncompensated vario, positive = climbing, 0 if not initialized
     float get_vario_uncompensated_UDU( void) const
@@ -278,6 +295,9 @@ private:
 	// filter systems for variometer
 	pt2<float,float> vario_averager_pressure;
 	pt2<float,float> vario_averager_GNSS;
+#if KALMAN_VARIO_UDU
+	pt2<float,float> vario_averager_UDU;
+#endif
 	differentiator<float,float>kinetic_energy_differentiator;
 	KalmanVario_PVA_t KalmanVario_GNSS;
 #if KALMAN_VARIO_UDU
