@@ -33,7 +33,9 @@ void variometer_t::update_at_100Hz (
     const float3vector &heading_vector,
     float GNSS_negative_altitude,
     const float3vector &speed_compensator_wind,
-    bool GNSS_fix_available
+    bool GNSS_fix_available,
+    bool GNSS_new,
+    float GNSS_speed_accuracy
   )
 {
   if( GNSS_fix_available)
@@ -44,13 +46,15 @@ void variometer_t::update_at_100Hz (
     else
 	GNSS_availability_counter = 0;
 
+  // GNSS + INS vertical channel, NED: reports negative velocity if *climbing* !
+  // Runs always: it predicts with the acceleration, fuses GNSS only at new epochs
+  // and initializes itself at the first fix
+  KalmanVario_GNSS.update( ahrs_acceleration[DOWN], GNSS_new, GNSS_fix_available,
+			   GNSS_negative_altitude, gnss_velocity[DOWN], GNSS_speed_accuracy);
 
   // prepare GNSS vario data if we have a stable sat fix
-  if ( GNSS_availability_counter > GNSS_FIX_EVALUATION_DELAY)
+  if ( ( GNSS_availability_counter > GNSS_FIX_EVALUATION_DELAY) && KalmanVario_GNSS.is_valid())
     {
-      // The Kalman-filter-based un-compensated variometer in NED-system reports negative if *climbing* !
-      KalmanVario_GNSS.update ( GNSS_negative_altitude, gnss_velocity[DOWN], ahrs_acceleration[DOWN]);
-
       // 3d acceleration from the AHRS and from the vertical Kalman filter
       float3vector acceleration = ahrs_acceleration;
       // the vertical component comes from the Kalman Vario or ins_vel, effective value without gravitation
@@ -130,9 +134,8 @@ void variometer_t::update_pressure_vario (
   vario_averager_pressure.respond ( vario_pressure_unfiltered);
 }
 
-void variometer_t::reset(float pressure_negative_altitude, float GNSS_negative_altitude)
+void variometer_t::reset(float pressure_negative_altitude)
 {
-  KalmanVario_GNSS.reset( GNSS_negative_altitude, - GRAVITY);
 #if USE_OLD_FASHIONED_PRESSURE_VARIO
   pressure_vario_differentiator.initialize( pressure_negative_altitude);
 #else

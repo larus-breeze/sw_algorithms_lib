@@ -122,19 +122,11 @@ void navigator_t::update_at_100Hz (
       heading_vector,
       GNSS_negative_altitude,
       speed_compensator_wind,
-      (GNSS_fix_type != 0)
-      );
-
-#if KALMAN_VARIO_UDU
-  variometer.update_KalmanVario_UDU(
-      main_ahrs().get_nav_acceleration ()[DOWN], // gravity included, as for KalmanVario_GNSS
+      (GNSS_fix_type != 0),
       GNSS_new_for_vario,
-      GNSS_fix_type != 0,
-      GNSS_negative_altitude,
-      GNSS_velocity_3d[DOWN],
-      GNSS_speed_accuracy);
+      GNSS_speed_accuracy
+      );
   GNSS_new_for_vario = false;
-#endif
 
   pressure_vario.update ( - atmosphere.get_negative_pressure_altitude(), TAS);
 
@@ -220,9 +212,7 @@ void navigator_t::update_GNSS_data (const D_GNSS_coordinates_t &coordinates)
 #if INS_VEL_2ND_AHRS
       GNSS_velocity_new = true;
 #endif
-#if KALMAN_VARIO_UDU
       GNSS_new_for_vario = true;
-#endif
 
       old_GNSS_timestamp_ms = day_time_ms; // remember last acquisition time
     }

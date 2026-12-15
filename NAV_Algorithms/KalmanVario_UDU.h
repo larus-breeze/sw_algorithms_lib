@@ -18,9 +18,10 @@
     You should have received a copy of the GNU General Public License
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
- * Experimental alternative to KalmanVario_PVA_t (fixed steady-state gain):
+ * GNSS + INS vertical channel of the variometer (replaces the former
+ * KalmanVario_PVA_t with fixed steady-state gain):
  *
- * - states (NED, like KalmanVario_PVA_t): negative altitude, velocity down,
+ * - states (NED): negative altitude, velocity down,
  *   correction of the measured vertical acceleration (bias, attitude error)
  * - the vertical acceleration (gravity included) is the control input of the
  *   prediction @ 100 Hz, as in INSLIB baro_alt
@@ -77,7 +78,8 @@ public:
   {
     return x[index];
   }
-  //! net vertical acceleration down (gravity removed, correction applied)
+  //! net vertical acceleration down (gravity removed, correction applied, unfiltered:
+  //! the vibration is real sensor motion, smoothing it here would delay the velocity)
   float get_acceleration_down( void) const
   {
     return net_acceleration_down;

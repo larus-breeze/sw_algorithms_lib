@@ -101,9 +101,7 @@ public:
 #if INS_VEL_2ND_AHRS
 	 , GNSS_velocity_new( false)
 #endif
-#if KALMAN_VARIO_UDU
 	 , GNSS_new_for_vario( false)
-#endif
   {
 #if INS_VEL_MAIN_AHRS
     // only the main AHRS may feed the shared compass calibrators
@@ -247,9 +245,10 @@ public:
     air_pressure_resampler_100Hz_10Hz.respond(pressure);
   }
 
-  void reset_altitude( float GNSS_altitude)
+  //! the GNSS vario initializes its altitude itself at the first GNSS fix
+  void reset_altitude( float /* GNSS_altitude */)
   {
-    variometer.reset( atmosphere.get_negative_pressure_altitude(), - GNSS_altitude);
+    variometer.reset( atmosphere.get_negative_pressure_altitude());
   }
   /**
    * @brief update pitot pressure
@@ -403,9 +402,7 @@ private:
 #if INS_VEL_2ND_AHRS
   bool			GNSS_velocity_new; //!< fresh GNSS velocity for ahrs_magnetic
 #endif
-#if KALMAN_VARIO_UDU
-  bool			GNSS_new_for_vario; //!< fresh GNSS epoch for the KalmanVario_UDU
-#endif
+  bool			GNSS_new_for_vario; //!< fresh GNSS epoch for the GNSS vario
 
   // main_ahrs(): attitude, flight state, averagers, magnetometer calibration
   // and all main outputs; second_ahrs(): the *_magnetic outputs. With

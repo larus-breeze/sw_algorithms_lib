@@ -16,6 +16,7 @@
 #include "abstract_EEPROM_storage.h"
 #include "flexible_log_file.h"
 #include "CRC32.h"
+#include "KalmanVario_UDU.h"
 
 // ---- environment stubs --------------------------------------------------
 EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> permanent_data_file;
@@ -168,6 +169,107 @@ static void test_ascii_formatting( void)
     }
 }
 
+// ---- GNSS + INS vertical channel (KalmanVario_UDU) ------------------------
+
+//! synthetic flight: true net acceleration, accelerometer with bias, GNSS delayed and at 10 Hz
+struct vertical_channel_simulation
+{
+  enum { DELAY = 7 }; // samples, as SINGLE_GNSS_DELAY
+  KalmanVario_UDU_t filter;
+  float h, v, a;			// truth, NED
+  float past_h[DELAY + 1], past_v[DELAY + 1];
+  unsigned sample;
+  uint32_t noise_state;
+  float noise_amplitude;
+
+  vertical_channel_simulation( float climb_rate)
+    : h( -1000.0f), v( -climb_rate), a( 0.0f), sample( 0), noise_state( 12345u), noise_amplitude( 0.0f)
+  {
+    filter.set_GNSS_delay_ms( DELAY * 10);
+    for( unsigned i = 0; i <= DELAY; ++i)
+      past_h[i] = h, past_v[i] = v;
+  }
+  float noise( void) // uniform -1 .. 1, reproducible on host and target
+  {
+    noise_state = noise_state * 1664525u + 1013904223u;
+    return (float)( noise_state >> 8) / (float)( 1u << 23) - 1.0f;
+  }
+  void step( bool fix = true)
+  {
+    h += 0.01f * v + 0.00005f * a;
+    v += 0.01f * a;
+    for( unsigned i = DELAY; i > 0; --i)
+      past_h[i] = past_h[i - 1], past_v[i] = past_v[i - 1];
+    past_h[0] = h, past_v[0] = v;
+    // measured + g = acceleration - correction, true correction -0.1 m/s^2
+    float measured = a + 0.1f - GRAVITY + noise_amplitude * noise();
+    bool GNSS_new = fix && ( sample % 10 == 0);
+    filter.update( measured, GNSS_new, fix, past_h[DELAY], past_v[DELAY], 0.1f);
+    ++sample;
+  }
+  void run( float seconds, bool fix = true)
+  {
+    for( unsigned i = 0; i < (unsigned)( seconds * 100.0f + 0.5f); ++i)
+      step( fix);
+  }
+};
+
+static void test_vertical_channel( void)
+{
+  {
+    vertical_channel_simulation sim( 2.0f);
+    sim.noise_amplitude = 1.0f; // rms 0.577 m/s^2
+    sim.run( 110.0f);
+    float sum = 0.0f;
+    for( unsigned i = 0; i < 1000; ++i)
+      {
+	sim.step();
+	sum += sim.filter.get_acceleration_down();
+      }
+    float acceleration_mean = sum / 1000.0f;
+    check( sim.filter.is_valid(), "UDU vario: initialized at the first fix");
+    check( fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) + 2.0f) < 0.05f, "UDU vario: constant climb, velocity");
+    check( fabsf( sim.filter.get_x( KalmanVario_UDU_t::ACCELERATION_CORRECTION) + 0.1f) < 0.03f, "UDU vario: accelerometer bias estimated");
+    printf( "UDU vario: mean net acceleration %.3f m/s^2 (standard error of the noise 0.018)\n", (double)acceleration_mean);
+    check( fabsf( acceleration_mean) < 0.07f, "UDU vario: net acceleration bias corrected");
+    check( fabsf( sim.filter.get_x( KalmanVario_UDU_t::NEGATIVE_ALTITUDE) - sim.h) < 0.5f, "UDU vario: altitude");
+  }
+  {
+    // pull-up: 2 m/s^2 for 1 s, noise-free
+    vertical_channel_simulation sim( 0.0f);
+    sim.run( 60.0f);
+    float max_velocity_error = 0.0f, acceleration_after_200ms = 0.0f;
+    sim.a = 2.0f;
+    for( unsigned i = 0; i < 300; ++i)
+      {
+	if( i == 100)
+	  sim.a = 0.0f;
+	sim.step();
+	if( i == 19)
+	  acceleration_after_200ms = sim.filter.get_acceleration_down();	// unfiltered: immediate
+	float error = fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - sim.v);
+	if( error > max_velocity_error)
+	  max_velocity_error = error;
+      }
+    printf( "UDU vario step: acceleration after 200 ms %.3f m/s^2, max velocity error %.3f m/s\n",
+	    (double)acceleration_after_200ms, (double)max_velocity_error);
+    check( fabsf( acceleration_after_200ms - 2.0f) < 0.02f, "UDU vario: acceleration step response");
+    check( max_velocity_error < 0.1f, "UDU vario: velocity follows an acceleration step");
+  }
+  {
+    vertical_channel_simulation sim( 1.0f);
+    sim.run( 60.0f);
+    sim.run( 5.0f, false);
+    check( sim.filter.is_valid() && fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - sim.v) < 0.2f,
+	   "UDU vario: dead reckoning during a short GNSS outage");
+    sim.run( 6.0f, false);
+    check( ! sim.filter.is_valid(), "UDU vario: invalid after a long GNSS outage");
+    sim.run( 30.0f);
+    check( sim.filter.is_valid() && fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - sim.v) < 0.05f,
+	   "UDU vario: restart after the outage");
+  }
+}
+
 int main( void)
 {
   test_eeprom_file_system();
@@ -176,6 +278,7 @@ int main( void)
   test_quaternion();
   test_least_square_fit();
   test_ascii_formatting();
+  test_vertical_channel();
 
   printf( "%u checks, %u failed\n", checks, failures);
   return failures == 0 ? 0 : 1;

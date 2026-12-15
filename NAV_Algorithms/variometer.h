@@ -30,7 +30,7 @@
 #include "AHRS.h"
 #include <differentiator.h>
 #include "KalmanVario.h"
-#include "KalmanVario_PVA.h"
+#include "KalmanVario_UDU.h"
 #include "Kalman_V_A_Aoff_observer.h"
 #include "embedded_math.h"
 #include "NAV_tuning_parameters.h"
@@ -48,14 +48,6 @@
 #define UNCOMPENSATED_VARIO_FROM_INS_VEL 0 //!< 1: vertical speed and net vertical acceleration from ins_vel instead of KalmanVario_GNSS
 #endif
 
-#ifndef KALMAN_VARIO_UDU
-#define KALMAN_VARIO_UDU 0 //!< 1: run KalmanVario_UDU_t (time-varying gain) next to KalmanVario_GNSS, for comparison only
-#endif
-
-#if KALMAN_VARIO_UDU
-#include "KalmanVario_UDU.h"
-#endif
-
 //! this class is responsible for all glider flight data
 class variometer_t
 {
@@ -64,11 +56,8 @@ public:
   :
     vario_averager_pressure( FAST_SAMPLING_TIME / configuration( VARIO_P_TC)),
     vario_averager_GNSS( FAST_SAMPLING_TIME / configuration( VARIO_TC)),
-#if KALMAN_VARIO_UDU
-    vario_averager_UDU( FAST_SAMPLING_TIME / configuration( VARIO_TC)),
-#endif
     kinetic_energy_differentiator( 1.0f, FAST_SAMPLING_TIME),
-    KalmanVario_GNSS( 0.0f, 0.0f, 0.0f, - GRAVITY),
+    KalmanVario_GNSS(),
     specific_energy_differentiator( 1.0f, FAST_SAMPLING_TIME),
 #if USE_OLD_FASHIONED_PRESSURE_VARIO
     pressure_vario_differentiator( 1.0f, FAST_SAMPLING_TIME),
@@ -96,60 +85,27 @@ public:
   {
     vario_averager_pressure.tune( FAST_SAMPLING_TIME / configuration( VARIO_P_TC));
     vario_averager_GNSS.tune( FAST_SAMPLING_TIME / configuration( VARIO_TC));
-#if KALMAN_VARIO_UDU
-    vario_averager_UDU.tune( FAST_SAMPLING_TIME / configuration( VARIO_TC));
     // same GNSS delay as the AHRS delay lines (10 ms per tap)
-    KalmanVario_UDU.set_GNSS_delay_ms( 10 * ( configuration( GNSS_CONFIGURATION) > (float)GNSS_M9N
-					     ? D_GNSS_GNSS_DELAY : SINGLE_GNSS_DELAY));
-#endif
+    KalmanVario_GNSS.set_GNSS_delay_ms( 10 * ( configuration( GNSS_CONFIGURATION) > (float)GNSS_M9N
+					      ? D_GNSS_GNSS_DELAY : SINGLE_GNSS_DELAY));
   }
 
-#if KALMAN_VARIO_UDU
-    //! experimental GNSS vertical channel with time-varying gain, call @ 100 Hz after update_at_100Hz()
-    void update_KalmanVario_UDU(
-	float ahrs_acceleration_down,	// NAV frame, gravity included
-	bool GNSS_new,			// new GNSS epoch since the last call
-	bool GNSS_fix,
-	float GNSS_negative_altitude,
-	float GNSS_velocity_down,
-	float GNSS_speed_accuracy)
+    //! estimated correction of the vertical acceleration (bias, attitude error), m/s^2 down
+    float get_vertical_acceleration_correction( void) const
     {
-      KalmanVario_UDU.update( ahrs_acceleration_down, GNSS_new, GNSS_fix,
-			      GNSS_negative_altitude, GNSS_velocity_down, GNSS_speed_accuracy);
-
-      // TEK vario: the same speed compensation as vario_averager_GNSS, gated the same way
-      if( KalmanVario_UDU.is_valid() && ( GNSS_availability_counter > GNSS_FIX_EVALUATION_DELAY))
-	vario_averager_UDU.respond( GNSS_INS_speedcomp_fusioner.get_value() + get_vario_uncompensated_UDU());
+      return KalmanVario_GNSS.get_x( KalmanVario_UDU_t::ACCELERATION_CORRECTION);
     }
-    //! speed-compensated (TEK) vario from KalmanVario_UDU, VARIO_TC filtered,
-    //! with the same fallback to the pressure vario as get_active_vario()
-    float get_vario_UDU( void) const
-    {
-      if( GNSS_availability_counter < GNSS_FIX_USAGE_DELAY || ! KalmanVario_UDU.is_valid())
-	return vario_averager_pressure.get_output();
-      else
-	return vario_averager_UDU.get_output();
-    }
-    //! uncompensated vario, positive = climbing, 0 if not initialized
-    float get_vario_uncompensated_UDU( void) const
-    {
-      return KalmanVario_UDU.is_valid() ? - KalmanVario_UDU.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) : 0.0f;
-    }
-    //! estimated correction of the vertical acceleration, m/s^2
-    float get_acceleration_correction_UDU( void) const
-    {
-      return KalmanVario_UDU.get_x( KalmanVario_UDU_t::ACCELERATION_CORRECTION);
-    }
-#endif
 
     void update_at_100Hz
     (
 	const float3vector &gnss_velocity,
-	const float3vector &ahrs_acceleration,
+	const float3vector &ahrs_acceleration,	// NAV frame, gravity included
 	const float3vector &heading_vector,
-	float GNSS_altitude,
+	float GNSS_negative_altitude,
 	const float3vector &wind_average,
-	bool GNSS_fix_avaliable
+	bool GNSS_fix_avaliable,
+	bool GNSS_new,				// new GNSS epoch since the last call
+	float GNSS_speed_accuracy
     );
 
     //! pressure vario, call @ 100 Hz; the AHRS signals may come from a GNSS-free AHRS
@@ -191,7 +147,8 @@ public:
 	speed_compensation_ins_vel_5 = 0.0f;
     }
 
-    void reset(float pressure_altitude, float GNSS_altitude);
+    //! the GNSS vario needs no reset: it initializes itself at the first GNSS fix
+    void reset(float pressure_negative_altitude);
 
     float get_pressure_altitude( void) const;
 
@@ -257,10 +214,11 @@ public:
 	  return vario_averager_GNSS.get_output();
 	}
 
+	//! GNSS + INS fused altitude MSL, up positive, 0 before the first GNSS fix
 	float get_filtered_GNSS_altitude( void) const
 	{
 	  // the Kalman filter operates on *negative* altitude
-	  return - KalmanVario_GNSS.get_x( KalmanVario_PVA_t::ALTITUDE);
+	  return - KalmanVario_GNSS.get_x( KalmanVario_UDU_t::NEGATIVE_ALTITUDE);
 	}
 
 	float get_effective_vertical_acceleration( void) const
@@ -270,7 +228,7 @@ public:
 
 	float get_active_vario( void) const
 	{
-	  if( GNSS_availability_counter < GNSS_FIX_USAGE_DELAY)
+	  if( GNSS_availability_counter < GNSS_FIX_USAGE_DELAY || ! KalmanVario_GNSS.is_valid())
 	    return vario_averager_pressure.get_output();
 	  else
 	    return vario_averager_GNSS.get_output();
@@ -284,25 +242,19 @@ private:
 	//! uncompensated vertical speed NED (positive = sinking)
 	float vertical_velocity_down( void) const
 	{
-	  return use_ins_vertical() ? ins_velocity_down : KalmanVario_GNSS.get_x( KalmanVario_PVA_t::VARIO);
+	  return use_ins_vertical() ? ins_velocity_down : KalmanVario_GNSS.get_x( KalmanVario_UDU_t::VELOCITY_DOWN);
 	}
-	//! net vertical acceleration NED, gravity removed
+	//! net vertical acceleration NED, gravity removed, bias corrected
 	float vertical_acceleration_down( void) const
 	{
-	  return use_ins_vertical() ? ins_acceleration_down : KalmanVario_GNSS.get_x( KalmanVario_PVA_t::ACCELERATION_OBSERVED);
+	  return use_ins_vertical() ? ins_acceleration_down : KalmanVario_GNSS.get_acceleration_down();
 	}
 
 	// filter systems for variometer
 	pt2<float,float> vario_averager_pressure;
 	pt2<float,float> vario_averager_GNSS;
-#if KALMAN_VARIO_UDU
-	pt2<float,float> vario_averager_UDU;
-#endif
 	differentiator<float,float>kinetic_energy_differentiator;
-	KalmanVario_PVA_t KalmanVario_GNSS;
-#if KALMAN_VARIO_UDU
-	KalmanVario_UDU_t KalmanVario_UDU;
-#endif
+	KalmanVario_UDU_t KalmanVario_GNSS; //!< GNSS + INS vertical channel, time-varying gain, GNSS delay compensated
 
 	differentiator<float,float>specific_energy_differentiator;
 #if USE_OLD_FASHIONED_PRESSURE_VARIO
