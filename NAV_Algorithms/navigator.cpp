@@ -109,9 +109,9 @@ void navigator_t::update_at_100Hz (
 #endif
 
 #if INS_VEL_MAIN_AHRS
-  variometer.set_ins_vertical (
-      main_ahrs().get_velocity ()[DOWN],
-      main_ahrs().get_acceleration ()[DOWN], // gravity removed
+  variometer.set_ins_vel (
+      main_ahrs().get_velocity (),
+      main_ahrs().get_acceleration (), // bias-corrected, gravity removed
       main_ahrs().is_valid ()
       );
 #endif

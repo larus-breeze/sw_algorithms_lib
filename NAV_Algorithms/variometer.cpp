@@ -60,9 +60,15 @@ void variometer_t::update_at_100Hz (
       // the vertical component comes from the Kalman Vario or ins_vel, effective value without gravitation
       acceleration[DOWN] = vertical_acceleration_down();
 
-      // horizontal kalman filter for velocity and acceleration in the air- (not ground) system
-      Kalman_v_a_observer_N.update ( gnss_velocity[NORTH] - speed_compensator_wind[NORTH], ahrs_acceleration[NORTH]);
-      Kalman_v_a_observer_E.update ( gnss_velocity[EAST]  - speed_compensator_wind[EAST],  ahrs_acceleration[EAST]);
+      // velocity and acceleration in the air- (not ground) system:
+      // horizontal from the INS-GNSS fusion (ins_vel), wind subtracted directly,
+      // vertical from the GNSS vario. Without ins_vel: GNSS velocity and AHRS acceleration
+      float3vector fused_air_velocity = ins_valid ? ins_velocity : gnss_velocity;
+      fused_air_velocity[NORTH] -= speed_compensator_wind[NORTH];
+      fused_air_velocity[EAST]  -= speed_compensator_wind[EAST];
+      fused_air_velocity[DOWN]   = vertical_velocity_down();
+      float3vector fused_acceleration = ins_valid ? ins_acceleration : ahrs_acceleration;
+      fused_acceleration[DOWN]   = vertical_acceleration_down();
 
       // compute our kinetic energy in the air-system
       float specific_energy = (
@@ -74,27 +80,15 @@ void variometer_t::update_at_100Hz (
       // speed-compensation type 1 = scalar product( air_velocity , acceleration) / g;
       speed_compensation_INS_GNSS_1 = ( gnss_velocity - speed_compensator_wind) * acceleration * RECIP_GRAVITY;
 
-      // speed compensation type 2 = air velocity * acceleration , both Kalman-filtered
-      speed_compensation_kalman_2 =
-	   (Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY) * Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION)
-	  + Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY) * Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION)
-	  + vertical_velocity_down() * vertical_acceleration_down())
-	  * RECIP_GRAVITY;
+      // speed compensation type 2 = air velocity * acceleration, both from the INS-GNSS fusion
+      speed_compensation_kalman_2 = fused_air_velocity * fused_acceleration * RECIP_GRAVITY;
 
       // speed compensation type 3 comes from the derivative of the specific energy
       speed_compensation_energy_3 = specific_energy_differentiator.respond ( specific_energy);
 
       // speed-compensation type 4 is the product of acceleration and velocity, both calculated along the heading axis
-      float3vector kalman_air_velocity;
-      kalman_air_velocity[NORTH] = Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY);
-      kalman_air_velocity[EAST]  = Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY);
-      kalman_air_velocity[DOWN]  = vertical_velocity_down();
-      float air_velocity_projected = kalman_air_velocity * heading_vector;
-
-      acceleration[NORTH] = Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION);
-      acceleration[EAST]  = Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION);
-      acceleration[DOWN]  = vertical_acceleration_down();
-      float acceleration_projected = acceleration * heading_vector;
+      float air_velocity_projected = fused_air_velocity * heading_vector;
+      float acceleration_projected = fused_acceleration * heading_vector;
 
       speed_compensation_projected_4 = air_velocity_projected * acceleration_projected * RECIP_GRAVITY;
 

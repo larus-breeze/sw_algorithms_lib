@@ -31,7 +31,6 @@
 #include <differentiator.h>
 #include "KalmanVario.h"
 #include "KalmanVario_UDU.h"
-#include "Kalman_V_A_Aoff_observer.h"
 #include "embedded_math.h"
 #include "NAV_tuning_parameters.h"
 #include "HP_LP_fusion.h"
@@ -64,8 +63,6 @@ public:
 #else
     KalmanVario_pressure( 0.0f, 0.0f, 0.0f, - GRAVITY),
 #endif
-    Kalman_v_a_observer_N(),
-    Kalman_v_a_observer_E(),
     GNSS_INS_speedcomp_fusioner(SPEED_COMPENSATION_FUSIONER_FEEDBACK),
     pressure_speedcomp_fusioner(SPEED_COMPENSATION_FUSIONER_FEEDBACK),
     GNSS_availability_counter(0),
@@ -75,9 +72,9 @@ public:
     speed_compensation_projected_4(0.0f),
     speed_compensation_ins_vel_5(0.0f),
     vario_pressure_unfiltered(0.0f),
-    ins_velocity_down(0.0f),
-    ins_acceleration_down(0.0f),
-    ins_vertical_valid(false)
+    ins_velocity(),
+    ins_acceleration(),
+    ins_valid(false)
   {
   };
 
@@ -117,13 +114,14 @@ public:
 	float TAS
     );
 
-    //! vertical channel from ins_vel, NED: velocity down, net acceleration down (gravity removed)
-    //! call @ 100 Hz before update_at_100Hz(), used with UNCOMPENSATED_VARIO_FROM_INS_VEL
-    void set_ins_vertical( float velocity_down, float acceleration_down, bool valid)
+    //! INS-GNSS fusion (ins_vel), NED: velocity, net acceleration (bias-corrected, gravity removed)
+    //! call @ 100 Hz before update_at_100Hz(). Horizontal channels of the speed compensation;
+    //! the vertical channel only with UNCOMPENSATED_VARIO_FROM_INS_VEL
+    void set_ins_vel( const float3vector &velocity, const float3vector &acceleration, bool valid)
     {
-      ins_velocity_down     = velocity_down;
-      ins_acceleration_down = acceleration_down;
-      ins_vertical_valid    = valid;
+      ins_velocity     = velocity;
+      ins_acceleration = acceleration;
+      ins_valid        = valid;
     }
 
     //! speed compensation type 5: ins_vel velocity and bias-corrected acceleration, call @ 100 Hz after update_at_100Hz()
@@ -195,7 +193,7 @@ public:
 	//! uncompensated vario from the ins_vel vertical velocity, regardless of UNCOMPENSATED_VARIO_FROM_INS_VEL
 	float get_vario_uncompensated_ins( void ) const
 	{
-	  return - ins_velocity_down;
+	  return - ins_velocity[DOWN];
 	}
 
 	//! pressure vario before vario_averager_pressure
@@ -237,17 +235,17 @@ public:
 private:
 	bool use_ins_vertical( void) const
 	{
-	  return UNCOMPENSATED_VARIO_FROM_INS_VEL && ins_vertical_valid;
+	  return UNCOMPENSATED_VARIO_FROM_INS_VEL && ins_valid;
 	}
 	//! uncompensated vertical speed NED (positive = sinking)
 	float vertical_velocity_down( void) const
 	{
-	  return use_ins_vertical() ? ins_velocity_down : KalmanVario_GNSS.get_x( KalmanVario_UDU_t::VELOCITY_DOWN);
+	  return use_ins_vertical() ? ins_velocity[DOWN] : KalmanVario_GNSS.get_x( KalmanVario_UDU_t::VELOCITY_DOWN);
 	}
 	//! net vertical acceleration NED, gravity removed, bias corrected
 	float vertical_acceleration_down( void) const
 	{
-	  return use_ins_vertical() ? ins_acceleration_down : KalmanVario_GNSS.get_acceleration_down();
+	  return use_ins_vertical() ? ins_acceleration[DOWN] : KalmanVario_GNSS.get_acceleration_down();
 	}
 
 	// filter systems for variometer
@@ -262,8 +260,6 @@ private:
 #else
 	KalmanVario_t KalmanVario_pressure;
 #endif
-	Kalman_V_A_Aoff_observer_t Kalman_v_a_observer_N;
-	Kalman_V_A_Aoff_observer_t Kalman_v_a_observer_E;
 	HP_LP_fusion <float, float> GNSS_INS_speedcomp_fusioner;
 	HP_LP_fusion <float, float> pressure_speedcomp_fusioner;
 	unsigned GNSS_availability_counter;
@@ -276,10 +272,10 @@ private:
 	float speed_compensation_ins_vel_5;
 	float vario_pressure_unfiltered;
 
-	// vertical channel from ins_vel, see set_ins_vertical()
-	float ins_velocity_down;
-	float ins_acceleration_down;
-	bool  ins_vertical_valid;
+	// INS-GNSS fusion (ins_vel), see set_ins_vel()
+	float3vector ins_velocity;
+	float3vector ins_acceleration;
+	bool  ins_valid;
 };
 
 #endif /* VARIOMETER_H_ */
