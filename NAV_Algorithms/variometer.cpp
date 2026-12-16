@@ -78,7 +78,12 @@ void variometer_t::update_at_100Hz (
 	  * ONE_DIV_BY_GRAVITY_TIMES_2;
 
       // speed-compensation type 1 = scalar product( air_velocity , acceleration) / g;
-      speed_compensation_INS_GNSS_1 = ( gnss_velocity - speed_compensator_wind) * acceleration * RECIP_GRAVITY;
+      // horizontal wind only, as everywhere in the speed compensation: the vertical component of the
+      // wind estimate is dominated by the angle-of-attack error (several m/s), not by vertical air motion
+      float3vector gnss_air_velocity = gnss_velocity;
+      gnss_air_velocity[NORTH] -= speed_compensator_wind[NORTH];
+      gnss_air_velocity[EAST]  -= speed_compensator_wind[EAST];
+      speed_compensation_INS_GNSS_1 = gnss_air_velocity * acceleration * RECIP_GRAVITY;
 
       // speed compensation type 2 = air velocity * acceleration, both from the INS-GNSS fusion
       speed_compensation_kalman_2 = fused_air_velocity * fused_acceleration * RECIP_GRAVITY;
@@ -94,10 +99,6 @@ void variometer_t::update_at_100Hz (
 
       // blending of three mechanisms for speed-compensation
       GNSS_INS_speedcomp_fusioner.respond( 0.3333333f * (speed_compensation_INS_GNSS_1 + speed_compensation_kalman_2 + speed_compensation_projected_4), speed_compensation_energy_3);
-
-      // keep this as a reference
-      // GNSS_INS_speedcomp_fusioner.respond( 0.5 * (speed_compensation_INS_GNSS_1 + speed_compensation_kalman_2), speed_compensation_energy_3);
-
       vario_averager_GNSS.respond ( GNSS_INS_speedcomp_fusioner.get_value() - vertical_velocity_down());
     }
 }
