@@ -97,11 +97,16 @@ void variometer_t::update_at_100Hz (
 
       speed_compensation_projected_4 = air_velocity_projected * acceleration_projected * RECIP_GRAVITY;
 
-      // blending of two mechanisms for speed-compensation.
+      // complementary filter: type 2 for the high frequencies, type 3 for the low frequencies.
+      // Type 1 is diagnostic only: the delayed GNSS velocity times the current acceleration gives a
+      // circling bias (about -0.9 m/s), and its acceleration is not bias corrected: an inaccurate
+      // sensor orientation leaks gravity into it (up to +2.5 m/s in straight flight).
       // Type 4 is diagnostic only: the projection on the body axis drops (v.z)(a.z) and (v.y)(a.y),
       // i.e. angle of attack / sideslip times normal / lateral acceleration. This leads the kinetic
-      // energy rate by 300..500 ms in pull-ups and biases it in circling (about +0.8 / -1.0 m/s)
-      GNSS_INS_speedcomp_fusioner.respond( 0.5f * (speed_compensation_INS_GNSS_1 + speed_compensation_kalman_2), speed_compensation_energy_3);
+      // energy rate by 300..500 ms in pull-ups and biases it in circling (about +0.8 / -1.0 m/s).
+      // Type 2 alone would not need the complementary filter with an accurate sensor orientation,
+      // the filter keeps it unbiased if the orientation is inaccurate or ins_vel is not available.
+      GNSS_INS_speedcomp_fusioner.respond( speed_compensation_kalman_2, speed_compensation_energy_3);
       vario_averager_GNSS.respond ( GNSS_INS_speedcomp_fusioner.get_value() - vertical_velocity_down());
     }
 }
