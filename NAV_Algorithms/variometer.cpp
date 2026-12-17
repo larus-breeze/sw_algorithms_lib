@@ -97,8 +97,11 @@ void variometer_t::update_at_100Hz (
 
       speed_compensation_projected_4 = air_velocity_projected * acceleration_projected * RECIP_GRAVITY;
 
-      // blending of three mechanisms for speed-compensation
-      GNSS_INS_speedcomp_fusioner.respond( 0.3333333f * (speed_compensation_INS_GNSS_1 + speed_compensation_kalman_2 + speed_compensation_projected_4), speed_compensation_energy_3);
+      // blending of two mechanisms for speed-compensation.
+      // Type 4 is diagnostic only: the projection on the body axis drops (v.z)(a.z) and (v.y)(a.y),
+      // i.e. angle of attack / sideslip times normal / lateral acceleration. This leads the kinetic
+      // energy rate by 300..500 ms in pull-ups and biases it in circling (about +0.8 / -1.0 m/s)
+      GNSS_INS_speedcomp_fusioner.respond( 0.5f * (speed_compensation_INS_GNSS_1 + speed_compensation_kalman_2), speed_compensation_energy_3);
       vario_averager_GNSS.respond ( GNSS_INS_speedcomp_fusioner.get_value() - vertical_velocity_down());
     }
 }
