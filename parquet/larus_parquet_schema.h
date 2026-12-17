@@ -379,6 +379,40 @@ inline const FieldList& DataF124() {
   return v;
 }
 
+// Field list without the named columns.
+inline FieldList Without(const FieldList& fields, const std::unordered_set<std::string>& names) {
+  FieldList v;
+  for (const auto& f : fields)
+    if (!names.count(f.name)) v.push_back(f);
+  return v;
+}
+
+// Present state_vector_t (DEVELOPMENT_ADDITIONS): the v0.5.0 layout without the
+// columns that are no longer filled, the circling-corrected wind replaced by the
+// 100 Hz instant wind. DataF124() stays as it is for old .f124 files.
+inline const FieldList& DataSystemStateVectorPresent() {
+  static const FieldList v = [] {
+    FieldList f = Without(DataSystemStateVector(),
+        {"dev_cross_acc_correction", "dev_qff", "dev_sat_fix_type_f", "dev_heading_difference"});
+    for (auto& field : f) {
+      if (std::string(field.name) == "dev_inst_wind_corrected_north")
+        field = {"dev_instant_wind_100hz_north", DType::f4, "instant wind @ 100 Hz: GNSS velocity - heading * TAS, north"};
+      else if (std::string(field.name) == "dev_inst_wind_corrected_east")
+        field = {"dev_instant_wind_100hz_east", DType::f4, "instant wind @ 100 Hz: GNSS velocity - heading * TAS, east"};
+    }
+    return f;
+  }();
+  return v;
+}
+
+// Records of the sensor_data_analyzer (before its own appended columns).
+inline const FieldList& DataAnalyzer() {
+  static const FieldList v = DataMeasurementBase() + DataMeasurementExternalInduction() +
+                             DataMeasurementCoordinates() + DataSystemState() +
+                             DataSystemStateVectorPresent();
+  return v;
+}
+
 // ---------------------------------------------------------------------------
 // Parquet schema construction
 // ---------------------------------------------------------------------------

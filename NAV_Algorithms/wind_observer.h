@@ -44,9 +44,6 @@ public:
     relative_wind_observer( configuration( MEAN_WIND_TC) < 0.25f
      ? configuration( MEAN_WIND_TC) * 10.0f
      : (SLOW_SAMPLING_TIME / configuration( MEAN_WIND_TC) ) ),
-    corrected_wind_averager( configuration( MEAN_WIND_TC)  < 0.25f
-     ? configuration( MEAN_WIND_TC) * 10.0f
-     : (SLOW_SAMPLING_TIME / configuration( MEAN_WIND_TC) ) ),
     circling_wind_averager(),
     circling_state( STRAIGHT_FLIGHT),
     old_circling_state( STRAIGHT_FLIGHT),
@@ -62,9 +59,6 @@ public:
     ? configuration( MEAN_WIND_TC)
     : (SLOW_SAMPLING_TIME / configuration( MEAN_WIND_TC) ) );
    relative_wind_observer.tune( configuration( MEAN_WIND_TC) < 0.25f
-    ? configuration( MEAN_WIND_TC) * 10.0f
-    : (SLOW_SAMPLING_TIME / configuration( MEAN_WIND_TC) ) );
-   corrected_wind_averager.tune( configuration( MEAN_WIND_TC)  < 0.25f
     ? configuration( MEAN_WIND_TC) * 10.0f
     : (SLOW_SAMPLING_TIME / configuration( MEAN_WIND_TC) ) );
   }
@@ -115,7 +109,6 @@ public:
         if( old_circling_state == TRANSITION) // when starting to circle
   	{
   	  circling_wind_averager.reset( wind_average_observer.get_output(), 100);
-  	  corrected_wind_averager.settle(wind_average_observer.get_output());
   	  relative_wind_observer.reset({0});
   	}
         else
@@ -124,7 +117,6 @@ public:
 	    wind_correction_nav = ahrs.get_body2nav() * relative_wind_observer.get_output();
 	    wind_correction_nav[DOWN]=0.0f;
 
-	    corrected_wind_averager.respond( wind_resampler_100_10Hz.get_output() - wind_correction_nav);
 	    circling_wind_averager.update( wind_resampler_100_10Hz.get_output() - wind_correction_nav);
           }
       }
@@ -147,11 +139,6 @@ public:
     return relative_wind_observer.get_output()[FRONT];
   }
 
-  float3vector get_corrected_wind( void) const
-  {
-    return corrected_wind_averager.get_output();
-  }
-
   float3vector get_speed_compensator_wind( void) const
   {
     return wind_average_observer.get_output();
@@ -163,7 +150,6 @@ private:
   pt2<float3vector,float> instant_wind_averager;
   soaring_flight_averager< float3vector, true> wind_average_observer; // configure wind average clamping on first circle
   soaring_flight_averager< float3vector, true> relative_wind_observer;
-  pt2<float3vector,float> corrected_wind_averager;
   accumulating_averager < float3vector> circling_wind_averager;
   flight_state_t circling_state;
   flight_state_t old_circling_state;

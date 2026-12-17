@@ -133,11 +133,6 @@ public:
     return attitude.get_down ();
   }
 
-  inline float get_cross_acc_correction (void) const
-  {
-    return cross_acc_correction;
-  }
-
   inline const float3vector get_orientation (void) const
   {
     float3vector retv;
@@ -199,12 +194,6 @@ public:
   }
 
   //! update the AHRS taking magnetic compass data as a reference
-  void update_experimental (
-    const float3vector &gyro,
-    const float3vector &acc,
-    const float3vector &GNSS_acceleration);
-
-  //! update the AHRS taking magnetic compass data as a reference
   void update_compass (
     const float3vector &gyro,
     const float3vector &acc,
@@ -218,22 +207,12 @@ public:
       float GNSS_heading);
 
   //! update the AHRS taking only the acceleration as a reference
-  void update_ACC_only (const float3vector &gyro, const float3vector &acc,
-    const float3vector &mag,
-    const float3vector &GNSS_acceleration);
-
-  //! update the AHRS taking only the acceleration as a reference
   void update_blind (
       const float3vector &gyro,
       const float3vector &acc,
       const float3vector &mag,
       float TAS
       );
-
-  float getHeadingDifferenceAhrsDgnss () const
-  {
-    return heading_difference_AHRS_DGNSS;
-  }
 
   float getMagneticDisturbance () const
   {

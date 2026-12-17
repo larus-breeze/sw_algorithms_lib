@@ -119,12 +119,8 @@ void variometer_t::update_pressure_vario (
     float TAS
   )
 {
-#if USE_OLD_FASHIONED_PRESSURE_VARIO
-  float vario_uncompensated_pressure = pressure_vario_differentiator.respond( negative_pressure_altitude);
-#else
   float vario_uncompensated_pressure = KalmanVario_pressure.update (
       negative_pressure_altitude, ahrs_acceleration[DOWN]);
-#endif
   // d/dt( TAS^2 / 2g) alone picks up every horizontal gust ( TAS * d gust/dt / g), so it only provides
   // the low frequencies. The high frequencies come from TAS * inertial acceleration along the body x axis,
   // which gusts do not affect; its accelerometer bias is constant along the body axis and removed by the fusion.
@@ -139,9 +135,5 @@ void variometer_t::update_pressure_vario (
 
 void variometer_t::reset(float pressure_negative_altitude)
 {
-#if USE_OLD_FASHIONED_PRESSURE_VARIO
-  pressure_vario_differentiator.initialize( pressure_negative_altitude);
-#else
   KalmanVario_pressure.reset( pressure_negative_altitude, - GRAVITY);
-#endif
 }

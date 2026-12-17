@@ -102,12 +102,6 @@ void navigator_t::update_at_100Hz (
 
   float3vector speed_compensator_wind = internal_wind_observer.get_speed_compensator_wind();
 
-#if INJECT_EXTERNAL_WIND
-  extern float3vector external_wind;
-  if( external_wind[NORTH] != 0)
-    speed_compensator_wind = external_wind;
-#endif
-
 #if INS_VEL_MAIN_AHRS
   variometer.set_ins_vel (
       main_ahrs().get_velocity (),
@@ -158,15 +152,6 @@ void navigator_t::update_at_100Hz (
 	TE_vario_unfiltered,
 	learning_allowed);
   }
-
-#if INS_VEL_MAIN_AHRS
-  variometer.update_speed_compensation_ins_vel (
-      main_ahrs().get_velocity (),
-      main_ahrs().get_acceleration (), // bias-corrected, gravity removed
-      speed_compensator_wind,
-      main_ahrs().is_valid ()
-      );
-#endif
 }
 
 void navigator_t::update_GNSS_data (const D_GNSS_coordinates_t &coordinates)
@@ -297,8 +282,6 @@ void navigator_t::report_data( state_vector_t &d)
     d.vario_uncompensated_GNSS 	= variometer.get_vario_uncompensated_GNSS();
     d.speed_compensation_GNSS 	= variometer.get_speed_compensation_GNSS();
 
-    d.QFF			= atmosphere.get_QFF();
-    d.satfix			= GNSS_fix_type;
     d.nav_correction		= ahrs.get_nav_correction();
     d.gyro_correction		= ahrs.get_gyro_correction();
     // the ins_vel slot carries its acceleration NED with gravity removed
@@ -320,18 +303,11 @@ void navigator_t::report_data( state_vector_t &d)
     d.body_acc 			= get_body_acceleration();
     d.body_gyro 		= get_body_gyro();
 
-    d.HeadingDifferenceAhrsDgnss = ahrs.getHeadingDifferenceAhrsDgnss();
     d.instant_wind		= internal_wind_observer.get_measurement();
     d.headwind 			= internal_wind_observer.get_headwind();
     d.crosswind			= internal_wind_observer.get_crosswind();
-#if 0
-    d.inst_wind_corrected_N	= internal_wind_observer.get_corrected_wind()[NORTH];
-    d.inst_wind_corrected_E	= internal_wind_observer.get_corrected_wind()[EAST];
-#else
-    d.inst_wind_corrected_N	= instant_wind[NORTH];
-    d.inst_wind_corrected_E	= instant_wind[EAST];
-#endif
-    d.cross_acc_correction 	= second_ahrs().get_cross_acc_correction();
+    d.instant_wind_100Hz_N	= instant_wind[NORTH];
+    d.instant_wind_100Hz_E	= instant_wind[EAST];
     d.vario_wind_N		= internal_wind_observer.get_speed_compensator_wind()[NORTH];
     d.vario_wind_E		= internal_wind_observer.get_speed_compensator_wind()[EAST];
     d.body_induction		= main_ahrs().getBodyInduction();

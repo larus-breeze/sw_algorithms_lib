@@ -93,8 +93,6 @@ public:
   //! acceleration NED without gravity
   const float3vector& get_acceleration (void) const { return acceleration; }
 
-  float get_cross_acc_correction (void) const { return ZERO; } //!< n/a here
-
   bool is_valid (void) const { return filter.is_initialized; }
 
   // same names as AHRS_type

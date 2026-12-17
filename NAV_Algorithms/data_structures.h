@@ -132,12 +132,9 @@ typedef struct
   float3vector nav_correction;		//!< Attitude correction NAV signal rad/s
   float3vector gyro_correction;		//!< Attitude correction BODY rad/s
   float gyro_correction_power;		//!< Filtered magnitude of gyro correction signal
-  float cross_acc_correction;		//!< Attitude correction from acceleration
 
   float3vector body_acc;		//!< Acceleration BODY frame
   float3vector body_gyro;		//!< Gyro signal BODY frame
-  float QFF;				//!< Projected pressure at sea level
-  float satfix;
   float3vector instant_wind;		//!< Instant wind observation
 
   float3vector body_induction;		//!< Body induction calibrated
@@ -150,12 +147,11 @@ typedef struct
   float vario_wind_E;			//!< Wind used for vario compensation E
   float headwind;			//!< Headwind component when circling
   float crosswind;			//!< Crosswind component when circling
-  float inst_wind_corrected_N;		//!< Wind corrected when circling N
-  float inst_wind_corrected_E;		//!< Wind corrected when circling E
+  float instant_wind_100Hz_N;		//!< Instant wind @ 100 Hz (GNSS velocity - heading * TAS) N
+  float instant_wind_100Hz_E;		//!< Instant wind @ 100 Hz (GNSS velocity - heading * TAS) E
 
   quaternion<float> q_magnetic;		//!< Attitude from magetic corrected AHRS
   eulerangle<float> euler_magnetic;	//!< Euler angles from mag AHRS
-  float HeadingDifferenceAhrsDgnss;	//!< Difference D-GNSS vs MAG heading
   float3vector nav_acceleration_mag;	//!< NAV acceleration from mag AHRS
   float3vector nav_induction_mag;	//!< NAV induction from mag AHRS
 

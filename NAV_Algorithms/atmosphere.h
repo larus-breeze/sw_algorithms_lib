@@ -53,7 +53,6 @@ public:
     density_correction_factor( ONE),
     density_offset( ZERO),
     density_slope( ZERO),
-    extrapolated_sea_level_pressure(101325),
     GNSS_altitude_based_density_available(false),
     GNSS_altitude_based_density(1.2255f),
     weight_sum(0.0f),
@@ -122,11 +121,6 @@ public:
     return SQRT( dynamic_pressure * RECIP_STD_DENSITY_TIMES_2);
   }
 
-  float get_QFF () const
-  {
-    return extrapolated_sea_level_pressure;
-  }
-
   void air_density_metering (float pressure, float MSL_altitude)
   {
     air_data_result result = air_density_observer.feed_metering ( pressure, MSL_altitude);
@@ -156,7 +150,6 @@ private:
   float density_correction_factor;
   float density_offset;
   float density_slope;
-  float extrapolated_sea_level_pressure;
   air_density_observer_t air_density_observer;
   bool GNSS_altitude_based_density_available;
   float GNSS_altitude_based_density;
