@@ -26,9 +26,16 @@
 #include "NAV_tuning_parameters.h"
 #include <air_density_observer.h>
 
-air_data_result air_density_observer_t::feed_metering( float pressure, float GNSS_altitude)
+air_data_result air_density_observer_t::feed_metering( float pressure, float GNSS_altitude, float IAS)
 {
   air_data_result air_data;
+
+  // track the lower envelope of the IAS: fast downwards, slow upwards
+  if( IAS_reference == ZERO)
+    IAS_reference = IAS;
+  else
+    IAS_reference += ( IAS - IAS_reference)
+      * ( IAS < IAS_reference ? IAS_REFERENCE_DOWN_FACTOR : IAS_REFERENCE_UP_FACTOR);
 
   pressure_decimation_filter.respond( pressure);
   altitude_decimation_filter.respond( GNSS_altitude);
@@ -36,6 +43,10 @@ air_data_result air_density_observer_t::feed_metering( float pressure, float GNS
   if( decimation_counter > 0)
     return air_data;
   decimation_counter = AIR_DENSITY_DECIMATION;
+
+  // static pressure error depends on airspeed: skip samples at high speed
+  if( IAS > IAS_reference * AIR_DENSITY_IAS_GATE)
+    return air_data;
 
   density_QFF_calculator.add_value( GNSS_altitude, pressure);
 

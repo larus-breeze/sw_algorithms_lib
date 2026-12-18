@@ -121,9 +121,9 @@ public:
     return SQRT( dynamic_pressure * RECIP_STD_DENSITY_TIMES_2);
   }
 
-  void air_density_metering (float pressure, float MSL_altitude)
+  void air_density_metering (float pressure, float MSL_altitude, float IAS)
   {
-    air_data_result result = air_density_observer.feed_metering ( pressure, MSL_altitude);
+    air_data_result result = air_density_observer.feed_metering ( pressure, MSL_altitude, IAS);
     if (result.valid)
       {
 	if( result.density_slope != ZERO) // we have at least three density measurements
