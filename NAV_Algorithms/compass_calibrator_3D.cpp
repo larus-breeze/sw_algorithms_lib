@@ -50,7 +50,7 @@ bool compass_calibrator_3D_t::learn (
     // we need to be fast and therefore use only one circling direction
     sector_index = (unsigned)(present_heading * RECIP_SECTOR_SIZE * TWO);
   else
-    sector_index = (turning_right ? OBSERVATIONS / TWO : 0) + (unsigned)(present_heading * RECIP_SECTOR_SIZE);
+    sector_index = (turning_right ? OBSERVATIONS / 2 : 0) + (int)(present_heading * RECIP_SECTOR_SIZE);
 
   sector_index = CLIP( sector_index, 0, OBSERVATIONS - 1);
 

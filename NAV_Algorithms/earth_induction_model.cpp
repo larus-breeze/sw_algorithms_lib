@@ -245,7 +245,7 @@ induction_values earth_induction_model_t::get_induction_data_at( double latitude
 	  continue;
 
 	// valid parameter set found, now evaluate induction data
-	retv.declination =
+	retv.declination = (float)(
 	    induction_model_area[parameter_set].coefficients_declination[9] +
 	    induction_model_area[parameter_set].coefficients_declination[8] * longitude +
 	    induction_model_area[parameter_set].coefficients_declination[7] * longitude * longitude +
@@ -255,9 +255,9 @@ induction_values earth_induction_model_t::get_induction_data_at( double latitude
 	    induction_model_area[parameter_set].coefficients_declination[3] * latitude * longitude * longitude +
 	    induction_model_area[parameter_set].coefficients_declination[2] * latitude * latitude +
 	    induction_model_area[parameter_set].coefficients_declination[1] * latitude * latitude * longitude +
-	    induction_model_area[parameter_set].coefficients_declination[0] * latitude * latitude * latitude;
+	    induction_model_area[parameter_set].coefficients_declination[0] * latitude * latitude * latitude);
 
-	retv.inclination =
+	retv.inclination = (float)(
 	    induction_model_area[parameter_set].coefficients_inclination[9] +
 	    induction_model_area[parameter_set].coefficients_inclination[8] * longitude +
 	    induction_model_area[parameter_set].coefficients_inclination[7] * longitude * longitude +
@@ -267,7 +267,7 @@ induction_values earth_induction_model_t::get_induction_data_at( double latitude
 	    induction_model_area[parameter_set].coefficients_inclination[3] * latitude * longitude * longitude +
 	    induction_model_area[parameter_set].coefficients_inclination[2] * latitude * latitude +
 	    induction_model_area[parameter_set].coefficients_inclination[1] * latitude * latitude * longitude +
-	    induction_model_area[parameter_set].coefficients_inclination[0] * latitude * latitude * latitude;
+	    induction_model_area[parameter_set].coefficients_inclination[0] * latitude * latitude * latitude);
 
 	 retv.valid = true;
 	 return retv;

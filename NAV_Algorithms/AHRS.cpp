@@ -365,6 +365,7 @@ void AHRS_type::update_compass (
     {
     case STRAIGHT_FLIGHT:
     case TRANSITION:
+    case ON_GROUND:
     default:
       {
 #if ATTITUDE_ERROR_EVALUATED
@@ -412,7 +413,7 @@ void AHRS_type::update_compass (
 void AHRS_type::update_blind (
   const float3vector &gyro,
   const float3vector &acc,
-  const float3vector &mag,
+  const float3vector & /* mag: unused, body_induction is used */,
   float TAS
   )
 {

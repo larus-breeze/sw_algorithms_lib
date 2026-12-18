@@ -45,7 +45,7 @@ organizer_t::organizer_t(   D_GNSS_coordinates_t &_coordinates, measurement_data
       acceleration_sums{0},
       acceleration_measurement_complete(0),
       acceleration_count_down(0),
-      external_mag_measurement({0}),
+      external_mag_measurement(),
       counter_10Hz(0),
       IMU_data_timestamp(0),
       pressure_data_timestamp(0),
@@ -359,6 +359,7 @@ bool organizer_t::on_command( communicator_command_t command)
 	      break;
 
 	    case NO_COMMAND:
+	    default:
 	      break;
 	    }
 	  return false; // report NO significant config change
