@@ -33,6 +33,7 @@
 #include "system_state.h"
 #include "communicator_command.h"
 #include "abstract_EEPROM_storage.h"
+#include "flexible_file_format.h"
 
 typedef enum
 {
@@ -52,38 +53,236 @@ typedef enum
   DONE
 } acceleration_calibrator_state;
 
-typedef struct
+class vector_average_organizer_t
 {
+public:
+  vector_average_organizer_t( void)
+  : source(0),
+    destination(0),
+    sum(0),
+    counter(0)
+  {}
+
   float3vector * source;
   float3vector * destination;
   float3vector sum;
   unsigned counter;
-} vector_average_organizer_t;
+
+};
+
+class input_data_t
+{
+public:
+  flexible_log_file_record_type type;
+  void * data;
+};
 
 //! set of algorithms and data to be used by Larus flight sensor
 class organizer_t
 {
 public:
-  organizer_t( void)
-    : pitot_offset(0.0f),
-      pitot_span(0.0f),
-      accelerometer_offset(),
-      accelerometer_gain(),
-      QNH_offset(0.0f),
-      magnetic_induction_update_counter(0),
-      system_error_counter(0),
-      vector_average_organizer({ 0 }),
-      vector_average_collection({ 0 }),
-      fine_tune_sensor_attitude_in_progress( false),
-      acceleration_calibration_time_to_go( ACCELERATION_CALIBRATION_TIMEOUT),
-      attitude_in_progress( INVALID),
-      acceleration_sums{0},
-      acceleration_measurement_complete(0),
-      acceleration_count_down(0)
+  organizer_t(   D_GNSS_coordinates_t &_coordinates, measurement_data_t &_observations);
+
+  //! initialization of the AHRS taking configuration data
+  void initialize_before_measurement( void);
+  
+  //! receiver accuracy estimates, not part of the logged GNSS record,
+  //! call before on_new_information() with the GNSS record
+  void update_GNSS_noise( const GNSS_noise_t &noise)
   {
-    for( unsigned i=0; i<3; ++i) // poor CPP language ...
-      accelerometer_gain[i]=ONE;
+    navigator.update_GNSS_noise( noise);
   }
+
+  // poor man's RTTI input ;-)
+  bool on_new_information( const input_data_t &input)
+  {
+    switch( input.type)
+    {
+      case IMU_DATA:
+	{
+	  imu_data_timed_t &my_data = *(imu_data_timed_t *)(input.data);
+	  return on_new_information( my_data);
+	}
+	break;
+      case MAGNETOMETER_DATA:
+	{
+	  magnetometer_data_timed_t &my_data = *(magnetometer_data_timed_t *)(input.data);
+	  return on_new_information( my_data);
+	}
+	break;
+      case PRESSURE_DATA:
+	{
+	  pressure_data_timed_t &my_data = *( pressure_data_timed_t *)(input.data);
+	  return on_new_information( my_data);
+	}
+	break;
+      case SUPPLEMENTARY_DATA:
+	{
+	  supplementary_data_t &my_data = *( supplementary_data_t *)(input.data);
+	  return on_new_information( my_data);
+	}
+	break;
+      case D_GNSS_DATA:
+	{
+	  D_GNSS_coordinates_t &my_data = *(D_GNSS_coordinates_t *)(input.data);
+	  return on_new_information( my_data);
+	}
+	break;
+      case SENSOR_STATUS:
+	{
+	  uint32_t &my_data = *(uint32_t *)(input.data);
+	  return on_new_information( my_data);
+	}
+	break;
+      default:
+	return false;
+	break;
+    }
+  }
+
+  //! write the output data for the SIL environment
+    void report_data ( state_vector_t &data)
+    {
+      navigator.report_data ( data);
+      observations.static_sensor_temperature = sensor_temperature;
+      observations.supply_voltage = supply_voltage;
+    }
+
+    const navigator_t & get_navigator( void) const
+    {
+      return navigator;
+    }
+
+    void cleanup_after_landing( void)
+    {
+      navigator.cleanup_after_landing();
+    }
+
+    //! handle external command
+    //! @return true if significant changes in configuration were made
+    bool on_command( communicator_command_t command);
+
+    bool landing_has_been_detected( void)
+    {
+      if( landing_detected)
+	{
+	  landing_detected = false;
+	  return true;
+	}
+      return false;
+    }
+
+// *************************************************************************************
+private:
+
+  bool on_new_information( const imu_data_timed_t &input)
+  {
+    update_at_100_Hz( input, external_mag_measurement);
+    IMU_data_timestamp = input.timestamp;
+    ++ counter_10Hz;
+    if( counter_10Hz >= 9)
+      {
+	counter_10Hz = 0;
+	update_status_flags();
+	landing_detected = navigator.update_at_10Hz ();
+	if( landing_detected)
+	    cleanup_after_landing ();
+      }
+    return true;
+  }
+
+  bool on_new_information( const magnetometer_data_timed_t &input)
+  {
+    external_mag_measurement = input;
+    return true;
+  }
+
+  bool on_new_information( const pressure_data_timed_t &input)
+  {
+    on_new_static_pressure( input.absolute_pressure);
+    on_new_pitot_pressure( input.dynamic_pressure);
+    pressure_data_timestamp = input.timestamp;
+    return true;
+  }
+
+  bool on_new_information( const supplementary_data_t &input)
+  {
+    sensor_temperature = input.sensor_temperature;
+    supply_voltage = input.supply_voltage;
+    return true;
+  }
+
+  //! date for the magnetic model: the GNSS year is 2-digit (uint8_t, years since 2000)
+  static float decimal_year( const D_GNSS_coordinates_t &c)
+  {
+    if( c.month < 1 || c.month > 12) // no plausible date: use the navigator default
+      return 2027.0f;
+    return 2000.0f + (float)c.year + ((float)c.month - 1.0f + ((float)c.day - 1.0f) / 31.0f) / 12.0f;
+  }
+
+  bool on_new_information( const D_GNSS_coordinates_t &input)
+  {
+    update_GNSS_data( input);
+    if( (input.sat_fix_type & 0x03) > 0) // have sat fix ?
+      {
+	if( // we already have pressure measurements and IMU data
+	      state == VIRGIN
+	    and
+	      IMU_data_timestamp != 0
+	    and
+	      pressure_data_timestamp != 0
+	    )
+	  {
+	    state =INITIALIZED;
+	    initialize_after_first_measurement();
+	  }
+
+	++magnetic_induction_update_counter;
+	if( magnetic_induction_update_counter > MAGNETIC_UPDATE_TIME_TENTH_SECS)
+	  {
+	    magnetic_induction_update_counter=0;
+	    navigator.update_geo_data( (float)(input.latitude), (float)(input.longitude), decimal_year( input));
+	  }
+      }
+    return true;
+  }
+
+  bool on_new_information( const uint32_t)
+  {
+    return true;
+  }
+
+  void update_status_flags( void)
+      {
+        if ( navigator.get_speed_accuracy_bad_status() == true )
+          update_system_state_set(GNSS_VELOCITY_ACCURACY_BAD);
+        else
+          {
+    	update_system_state_clear(GNSS_VELOCITY_ACCURACY_BAD);
+
+          }
+
+        if ( navigator.get_magnetic_disturbance_bad_status() == true )
+    	update_system_state_set(MAGNETIC_DISTURBANCE_BAD);
+        else
+          {
+    	update_system_state_clear(MAGNETIC_DISTURBANCE_BAD);
+          }
+
+        bool GNSS_available = (system_state & GNSS_AVAILABLE) != 0;
+        if( navigator.is_airborne() && navigator.get_system_error_condition( GNSS_available))
+          {
+    	if( system_error_counter < SYSTEM_ERROR_DELAY_TENTH_SECS)
+    	  ++system_error_counter;
+    	else
+    	  update_system_state_set(SYSTEM_ERROR);
+          }
+        else
+          {
+    	system_error_counter = 0;
+    	update_system_state_clear(SYSTEM_ERROR);
+          }
+      }
 
   void tune_pressure_gauges( void)
   {
@@ -92,49 +291,23 @@ public:
     QNH_offset	= configuration (QNH_OFFSET);
   }
 
-//! initialization of the AHRS taking configuration data
-  void initialize_before_measurement( void)
-  {
-    tune_pressure_gauges();
-
-    quaternion<float> q;
-    q.from_euler (configuration (SENS_TILT_ROLL),
-		  configuration (SENS_TILT_PITCH),
-		  configuration (SENS_TILT_YAW));
-    q.get_rotation_matrix (sensor_mapping);
-
-    float acc_calibration[6];
-    bool acc_parameters_available = permanent_data_file.retrieve_data( ACCELEROMETER_CALIBRATION, 6, acc_calibration);
-    if( acc_parameters_available)
-      set_acceleration_calibration( acc_calibration);
-
-    setup_compass_calibrator_3d();
-    navigator.tune();
-  }
-
   void tune_filters( void)
   {
     navigator.tune();
   }
 
-  //! initialize the earth magnetic field data taking the observed location
-  void update_magnetic_induction_data( double latitude, double longitude)
-  {
-    induction_values induction_data;
-    induction_data = earth_induction_model.get_induction_data_at( latitude, longitude);
-    if( induction_data.valid)
-      navigator.update_magnetic_induction_data( induction_data.declination, induction_data.inclination);
-
-    navigator.set_earth_rotation( (float)latitude * M_PI_F / 180.0f);
-  }
-
   //! attitude setup after getting the first set of acceleration an magnetic data
-  void initialize_after_first_measurement( const D_GNSS_coordinates_t &c, const measurement_data_t &m);
+  void initialize_after_first_measurement( void);
 
-  //! update the navigator taking the current pressure measurements
-  void on_new_pressure_data( float static_pressure, float pitot_pressure)
+  //! update the navigator taking the current pressure measurement
+  void on_new_static_pressure( float static_pressure)
   {
     navigator.update_pressure( static_pressure - QNH_offset);
+  }
+
+  //! update the navigator taking the current pressure measurement
+  void on_new_pitot_pressure( float pitot_pressure)
+  {
     navigator.update_pitot ( ( pitot_pressure - pitot_offset) * pitot_span);
   }
 
@@ -144,11 +317,6 @@ public:
     navigator.set_attitude ( roll, pitch, present_heading);
   }
 
-  void set_GNSS_type(GNSS_configration_t configuration)
-  {
-    navigator.set_gnss_type(configuration);
-  }
-
   //! all that needs to be done when a new data set comes from the GNSS receiver
   void update_GNSS_data( const D_GNSS_coordinates_t &coordinates)
   {
@@ -156,32 +324,13 @@ public:
   }
 
   //! the "FAST" update of the observed properties
-  void update_at_100_Hz( const measurement_data_t &m, uint32_t system_state, const float3vector &x_mag);
-
-  //! the "SLOW" update of the observed properties
-  bool update_at_10Hz( const D_GNSS_coordinates_t &c, const measurement_data_t &m);
-
-  void cleanup_after_landing( void)
-  {
-    navigator.cleanup_after_landing();
-  }
-
-//! write the output data for the SIL environment
-  void report_data ( state_vector_t &data)
-  {
-    navigator.report_data ( data);
-  }
-
-  // return true if significant changes in configuration were made
-  bool on_command( communicator_command_t command, D_GNSS_coordinates_t &coordinates, measurement_data_t &observations);
-
-  bool manage_attitude_setup_in_progress( D_GNSS_coordinates_t &coordinates, measurement_data_t &observations);
-
-  acceleration_calibrator_state manage_acceleration_calibration( const float3vector &acceleration);
+  void update_at_100_Hz( const imu_data_timed_t &m, const magnetometer_data_timed_t &x_mag);
 
 private:
   void update_sensor_orientation_data( const vector_average_collection_t & values);
   void fine_tune_sensor_orientation( const vector_average_collection_t & values);
+  acceleration_calibrator_state manage_acceleration_calibration( const float3vector &acceleration);
+  bool manage_attitude_setup_in_progress( void);
 
   //! apply accelerometer calibration: per axis bias / g and sensitivity
   bool set_acceleration_calibration( const float calibration[6])
@@ -197,8 +346,8 @@ private:
 
     for( unsigned i=0; i<3; ++i)
       {
-	accelerometer_offset[i] = calibration[2*i] * GRAVITY; // g -> m/s^2
-	accelerometer_gain[i] = ONE / calibration[2*i + 1];
+	accelerometer_offset[i] = calibration[2*i];
+	accelerometer_gain[i] = calibration[2*i + 1];
       }
     return true;
   }
@@ -222,6 +371,8 @@ private:
     return acc;
   }
 
+  D_GNSS_coordinates_t &coordinates;
+  measurement_data_t &observations;
   navigator_t navigator; 	//!< the container for all the algorithms
   float3matrix sensor_mapping; 	//!< sensor -> airframe rotation matrix
   float pitot_offset; 		//!< pitot pressure sensor offset
@@ -229,6 +380,7 @@ private:
   float3vector accelerometer_offset;	//!< zero G reading of the accelerometers
   float3vector accelerometer_gain;	//!< gain factor to be applied to the accelerometers
   float QNH_offset;   		//!< static pressure sensor offset
+
   unsigned magnetic_induction_update_counter; //!< timer for declination+inclination update
   unsigned system_error_counter; //!< duration of the present in-flight error / 0.1s
   vector_average_organizer_t vector_average_organizer;
@@ -238,8 +390,21 @@ private:
   unsigned acceleration_calibration_time_to_go;
   attitude_t attitude_in_progress;
   float acceleration_sums[6];
+
   unsigned acceleration_measurement_complete; //!< bitfield
   unsigned acceleration_count_down;
-};
 
+  magnetometer_data_timed_t external_mag_measurement;
+  unsigned counter_10Hz;
+  int32_t IMU_data_timestamp;
+  int32_t pressure_data_timestamp;
+  float sensor_temperature;
+  float supply_voltage;
+  enum
+  {
+    VIRGIN,
+    INITIALIZED,
+  } state;
+  bool landing_detected;
+  };
 #endif /* ORGANIZER_H_ */

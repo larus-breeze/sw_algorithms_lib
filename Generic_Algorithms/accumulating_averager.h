@@ -2,7 +2,8 @@
 #define GENERIC_ALGORITHMS_ACCUMULATING_AVERAGER_H_
 
 //! simple average mechanism using the sum of input values
-template <typename type> class accumulating_averager
+//! scale_type: type of the 1 / samples factor, double for double precision data
+template <typename type, typename scale_type = float> class accumulating_averager
 {
 public:
   accumulating_averager(void)
@@ -18,7 +19,7 @@ public:
     if( samples == 0)
       return { 0};
 
-    float tmp = 1.0f / samples;
+    scale_type tmp = (scale_type)1 / (scale_type)samples;
     return sum * tmp;
   }
   void reset( type set_this_value, unsigned set_this_count)

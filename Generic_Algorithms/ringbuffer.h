@@ -22,8 +22,8 @@
 
 **************************************************************************/
 
-#ifndef RINGBUFER_H
-#define RINGBUFER_H
+#ifndef RINGBUFFER_H
+#define RINGBUFFER_H
 
 //! ring buffer helper class (template)
 template <class datatype, unsigned size> class RingBuffer
@@ -76,7 +76,7 @@ private:
     }
     unsigned mapback(unsigned position)
     {
-        int index = pointer - position -1;
+        int index = (int)pointer - (int)(position % size) - 1;
         if( index < 0)
             index += size;
         return index;

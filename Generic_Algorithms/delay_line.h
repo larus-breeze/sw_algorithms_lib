@@ -25,7 +25,7 @@
 #ifndef DELAY_LINE_H_
 #define DELAY_LINE_H_
 
-//! delay line for testing purposes (template)
+//! delay line (template), e.g. for the GNSS delay compensation in the AHRS
 template <class data_t, unsigned length> class delay_line
 {
 public:
@@ -49,7 +49,11 @@ public:
   void set_used_length( unsigned value)
   {
     if( value <= length)
+      {
 	used_length = value;
+	if( ptr >= storage + used_length)
+	  ptr = storage;
+      }
   }
   void initialize( data_t value)
   {

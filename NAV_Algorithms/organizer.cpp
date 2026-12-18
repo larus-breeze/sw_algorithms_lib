@@ -27,6 +27,37 @@
 
 #define MINIMAL_ACC 0.4f
 
+organizer_t::organizer_t(   D_GNSS_coordinates_t &_coordinates, measurement_data_t &_observations)
+    : coordinates ( _coordinates),
+      observations( _observations),
+      pitot_offset(0.0f),
+      pitot_span(0.0f),
+      accelerometer_offset(),
+      accelerometer_gain(),
+      QNH_offset(0.0f),
+      magnetic_induction_update_counter( MAGNETIC_UPDATE_TIME_TENTH_SECS), // due for renewal
+      system_error_counter(0),
+      vector_average_organizer(),
+      vector_average_collection(),
+      fine_tune_sensor_attitude_in_progress( false),
+      acceleration_calibration_time_to_go( ACCELERATION_CALIBRATION_TIMEOUT),
+      attitude_in_progress( INVALID),
+      acceleration_sums{0},
+      acceleration_measurement_complete(0),
+      acceleration_count_down(0),
+      external_mag_measurement({0}),
+      counter_10Hz(0),
+      IMU_data_timestamp(0),
+      pressure_data_timestamp(0),
+      sensor_temperature(0),
+      supply_voltage(0),
+      state( VIRGIN),
+      landing_detected( false)
+  {
+    for( unsigned i=0; i<3; ++i) // poor CPP language ...
+      accelerometer_gain[i]=ONE;
+  }
+
 //! compute sensor orientation relative to airframe front/right/down system
 //  and make changes permanent
 void organizer_t::update_sensor_orientation_data( const vector_average_collection_t & values)
@@ -208,14 +239,14 @@ acceleration_calibrator_state organizer_t::manage_acceleration_calibration( cons
     {
       float calibration[6];
 
-      calibration[0] = (acceleration_sums[FRONT_UP] + acceleration_sums[FRONT_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT / GRAVITY;
-      calibration[1] = (acceleration_sums[FRONT_UP] - acceleration_sums[FRONT_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT / GRAVITY;
+      calibration[0] = (acceleration_sums[FRONT_UP] + acceleration_sums[FRONT_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT;
+      calibration[1] = ONE / ((acceleration_sums[FRONT_UP] - acceleration_sums[FRONT_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT / GRAVITY);
 
-      calibration[2] = (acceleration_sums[RIGHT_UP] + acceleration_sums[RIGHT_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT / GRAVITY;
-      calibration[3] = (acceleration_sums[RIGHT_UP] - acceleration_sums[RIGHT_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT / GRAVITY;
+      calibration[2] = (acceleration_sums[RIGHT_UP] + acceleration_sums[RIGHT_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT;
+      calibration[3] = ONE /((acceleration_sums[RIGHT_UP] - acceleration_sums[RIGHT_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT / GRAVITY);
 
-      calibration[4] = (acceleration_sums[BOTTOM_UP] + acceleration_sums[BOTTOM_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT / GRAVITY;
-      calibration[5] = (acceleration_sums[BOTTOM_UP] - acceleration_sums[BOTTOM_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT / GRAVITY;
+      calibration[4] = (acceleration_sums[BOTTOM_UP] + acceleration_sums[BOTTOM_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT;
+      calibration[5] = ONE / ((acceleration_sums[BOTTOM_UP] - acceleration_sums[BOTTOM_DOWN]) * 0.5f / ACCELERATION_CALIBRATION_COUNT / GRAVITY);
 
       // start using these values and make them permanent if plausible
       if( set_acceleration_calibration( calibration))
@@ -229,7 +260,7 @@ acceleration_calibrator_state organizer_t::manage_acceleration_calibration( cons
     return ACTIVE; // work in progress
 }
 
-bool organizer_t::manage_attitude_setup_in_progress( D_GNSS_coordinates_t &coordinates, measurement_data_t &observations)
+bool organizer_t::manage_attitude_setup_in_progress( void)
 {
   // vector averaging in case of ground or air calibration activity *********************************
   if (vector_average_organizer.counter != 0)
@@ -243,13 +274,14 @@ bool organizer_t::manage_attitude_setup_in_progress( D_GNSS_coordinates_t &coord
 	      float inverse_count = 1.0f / VECTOR_AVERAGE_COUNT_SETUP;
 	      *(vector_average_organizer.destination) =
 		  vector_average_organizer.sum * inverse_count;
+	      return true;
 	    }
 	}
   return false;
 }
 
 // return true if significant changes in configuration were made
-bool organizer_t::on_command( communicator_command_t command, D_GNSS_coordinates_t &coordinates, measurement_data_t &observations)
+bool organizer_t::on_command( communicator_command_t command)
 {
 	  switch (command)
 	    {
@@ -283,7 +315,6 @@ bool organizer_t::on_command( communicator_command_t command, D_GNSS_coordinates
 		{
 		  fine_tune_sensor_orientation ( vector_average_collection);
 		  initialize_before_measurement ();
-		  initialize_after_first_measurement (coordinates, observations);
 		  fine_tune_sensor_attitude_in_progress = false;
 		  return true; // report significant config change
 		}
@@ -299,7 +330,6 @@ bool organizer_t::on_command( communicator_command_t command, D_GNSS_coordinates
 
 		  update_sensor_orientation_data ( vector_average_collection);
 		  initialize_before_measurement ();
-		  initialize_after_first_measurement (coordinates, observations);
 		  return true; // report significant config change
 		}
 	      break;
@@ -335,17 +365,19 @@ bool organizer_t::on_command( communicator_command_t command, D_GNSS_coordinates
 }
 
 //! the "FAST" update of the observed properties
-  void organizer_t::update_at_100_Hz( const measurement_data_t &m, uint32_t system_state, const float3vector &x_mag)
+void organizer_t::update_at_100_Hz( const imu_data_timed_t &m, const magnetometer_data_timed_t &x_mag)
   {
+    bool external_magnetometer_active =
+	( x_mag.timestamp > 0)
+	and
+	abs( m.timestamp - x_mag.timestamp) < MAX_XMAG_AGE;
+
     float3vector acc = make_body_acceleration( m.acc);
     float3vector gyro = sensor_mapping * m.gyro;
 
-    bool external_magnetometer_active = system_state & EXTERNAL_MAGNETOMETER_AVAILABLE;
+    navigator.update_at_100Hz ( acc, m.mag, gyro, x_mag.induction, external_magnetometer_active);
 
-    navigator.update_at_100Hz (
-	acc, m.mag, gyro,
-	x_mag, external_magnetometer_active);
-
+    manage_attitude_setup_in_progress();
 
     if( acceleration_calibration_time_to_go > 0)
       {
@@ -367,81 +399,50 @@ bool organizer_t::on_command( communicator_command_t command, D_GNSS_coordinates
       }
   }
 
-  //! the "SLOW" update of the observed properties
-    bool organizer_t::update_at_10Hz( const D_GNSS_coordinates_t &c, const measurement_data_t &m)
-    {
-      bool landing_detected_here = navigator.update_at_10Hz ();
+//! initialization of the AHRS taking configuration data
+  void organizer_t::initialize_before_measurement( void)
+  {
+    tune_pressure_gauges();
 
-      if ( navigator.get_speed_accuracy_bad_status() == true )
-        update_system_state_set(GNSS_VELOCITY_ACCURACY_BAD);
-      else
-        {
-  	update_system_state_clear(GNSS_VELOCITY_ACCURACY_BAD);
+    quaternion<float> q;
+    q.from_euler (configuration (SENS_TILT_ROLL),
+	    configuration (SENS_TILT_PITCH),
+	    configuration (SENS_TILT_YAW));
+    q.get_rotation_matrix (sensor_mapping);
 
-  	// this stuff can only be done with good GNSS quality
-  	navigator.feed_QFF_density_metering( m.static_pressure - QNH_offset, c.GNSS_MSL_altitude);
+    float acc_calibration[6];
+    bool acc_parameters_available = permanent_data_file.retrieve_data( ACCELEROMETER_CALIBRATION, 6, acc_calibration);
+    if( acc_parameters_available)
+      set_acceleration_calibration( acc_calibration);
 
-  	if( ++magnetic_induction_update_counter > MAGNETIC_UPDATE_TIME_TENTH_SECS) // every 15 minutes
-  	  {
-  	    update_magnetic_induction_data( c.latitude, c.longitude);
-  	    magnetic_induction_update_counter=0;
-  	  }
-        }
-
-      if ( navigator.get_magnetic_disturbance_bad_status() == true )
-  	update_system_state_set(MAGNETIC_DISTURBANCE_BAD);
-      else
-        {
-  	update_system_state_clear(MAGNETIC_DISTURBANCE_BAD);
-        }
-
-      bool GNSS_available = (system_state & GNSS_AVAILABLE) != 0;
-      if( navigator.is_airborne() && navigator.get_system_error_condition( GNSS_available))
-        {
-  	if( system_error_counter < SYSTEM_ERROR_DELAY_TENTH_SECS)
-  	  ++system_error_counter;
-  	else
-  	  update_system_state_set(SYSTEM_ERROR);
-        }
-      else
-        {
-  	system_error_counter = 0;
-  	update_system_state_clear(SYSTEM_ERROR);
-        }
-
-      if( landing_detected_here)
-        cleanup_after_landing ();
-
-      return landing_detected_here;
-    }
+    setup_compass_calibrator_3d();
+    navigator.update_geo_data( ZERO, ZERO); // just to have SOME setting ...
+    navigator.tune();
+    state = VIRGIN;
+  }
 
     //! attitude setup after getting the first set of acceleration an magnetic data
-    void organizer_t::initialize_after_first_measurement( const D_GNSS_coordinates_t &c, const measurement_data_t &m)
+  void organizer_t::initialize_after_first_measurement( void)
     {
-      navigator.update_pressure( m.static_pressure - QNH_offset);
+      navigator.update_pressure( observations.static_pressure - QNH_offset);
 
-      if( (c.sat_fix_type & 0x03) > SAT_FIX_NONE)
+      if( (coordinates.sat_fix_type & 0x03) > SAT_FIX_NONE and coordinates.GNSS_MSL_altitude > ZERO)
         {
-  	update_magnetic_induction_data( c.latitude, c.longitude);
-  	navigator.initialize_QFF_density_metering( c.GNSS_MSL_altitude);
-  	navigator.reset_altitude ( c.GNSS_MSL_altitude);
+	  navigator.update_geo_data( (float)coordinates.latitude, (float)coordinates.longitude, decimal_year( coordinates));
+	  navigator.initialize_QFF_density_metering( coordinates.GNSS_MSL_altitude);
+	  navigator.reset_altitude ( coordinates.GNSS_MSL_altitude);
         }
       else
         {
-  	navigator.initialize_QFF_density_metering( navigator.get_pressure_altitude() );
-  	navigator.reset_altitude ( navigator.get_pressure_altitude()); // we do not have a GNSS altitude
+	  navigator.initialize_QFF_density_metering( navigator.get_pressure_altitude() );
+	  navigator.reset_altitude ( navigator.get_pressure_altitude()); // we do not have a GNSS altitude
         }
 
       // setup initial attitude
-      float3vector acc = make_body_acceleration( m.acc);
-      float3vector mag = m.mag; // coordinate rotation sensor->body done within calibration !
+      float3vector acc = make_body_acceleration( observations.acc);
+      float3vector mag = observations.mag; // coordinate rotation sensor->body done within calibration !
 
-      if ( c.sat_fix_type & SAT_HEADING)
-        {
-  	navigator.set_attitude ( 0.0f, 0.0f, c.relPosHeading);
-        }
-      else
-        navigator.set_from_acc_mag( acc, mag); // initialize attitude from acceleration + compass
+      navigator.set_from_acc_mag( acc, mag); // initialize attitude from acceleration + compass
     }
 
 
