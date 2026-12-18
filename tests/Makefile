@@ -21,6 +21,7 @@ LIB_SOURCES := $(wildcard $(LIB)/Generic_Algorithms/*.cpp $(LIB)/NAV_Algorithms/
                           $(LIB)/Output_Formatter/*.cpp $(LIB)/Persistent_Data/*.cpp)
 ARM_MATH_SOURCES := $(wildcard $(LIB)/ARM_math/*.c)
 TEST_SOURCES := test_regression.cpp $(LIB)/Output_Formatter/ascii_support.cpp \
+                $(LIB)/Output_Formatter/NMEA_format.cpp \
                 $(LIB)/Persistent_Data/CRC16_table.cpp $(LIB)/Persistent_Data/CRC32_software.cpp \
                 $(LIB)/Persistent_Data/flexible_log_file.cpp $(LIB)/Persistent_Data/persistent_data.cpp \
                 $(LIB)/Generic_Algorithms/microphone_analysis.cpp \
