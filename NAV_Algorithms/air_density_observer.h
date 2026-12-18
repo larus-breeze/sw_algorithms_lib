@@ -29,15 +29,18 @@
 #include "Linear_Least_Square_Fit.h"
 #include "trigger.h"
 
-typedef double evaluation_type;
-typedef uint64_t measurement_type;
-
 #define ALTITUDE_TRIGGER_HYSTERESIS	50.0f
-#define MAX_ALLOWED_SLOPE_VARIANCE	1e-8 // 3e-9
-#define MAX_ALLOWED_OFFSET_VARIANCE	200
+#define MAX_ALLOWED_SLOPE_VARIANCE	1e-4f // (Pa/m)^2, pressure over altitude
 #define MINIMUM_ALTITUDE_RANGE		250.0f
 #define MAXIMUM_ALTITUDE_RANGE		500.0f
 #define AIR_DENSITY_DECIMATION		20
+
+// The static pressure error depends on the dynamic pressure (glider-specific, measured -0.1 ... +0.05 * q).
+// Pressure samples are only taken at low airspeed: IAS <= gate * IAS reference,
+// the reference being the lower envelope of the IAS (circling / slow-flight speed).
+#define AIR_DENSITY_IAS_GATE		1.15f
+#define IAS_REFERENCE_DOWN_FACTOR	0.01f		// @ 10 Hz: time constant 10 s
+#define IAS_REFERENCE_UP_FACTOR		(1.0f / 3000.0f)	// @ 10 Hz: time constant 300 s
 
 //! Maintains offset and slope of the air density measurement
 class air_data_result
@@ -67,26 +70,30 @@ public:
     altitude_trigger( ALTITUDE_TRIGGER_HYSTERESIS),
     decimation_counter( 20),
     altitude_decimation_filter( 1.0f / AIR_DENSITY_DECIMATION * 0.25f),
-    pressure_decimation_filter( 1.0f / AIR_DENSITY_DECIMATION * 0.25f)
+    pressure_decimation_filter( 1.0f / AIR_DENSITY_DECIMATION * 0.25f),
+    IAS_reference( ZERO)
   {
   }
-  air_data_result feed_metering( float pressure, float MSL_altitude);
+  //! call at 10 Hz when airborne
+  air_data_result feed_metering( float pressure, float MSL_altitude, float IAS);
 
   void initialize( float altitude)
   {
     altitude_trigger.initialize(altitude);
     min_altitude = max_altitude = altitude;
     density_QFF_calculator.reset();
+    IAS_reference = ZERO;
   }
 private:
-  linear_least_square_fit< measurement_type, evaluation_type> density_QFF_calculator;
-  linear_least_square_fit< float, float> density_over_altitude_fit;
+  linear_least_square_fit< float> density_QFF_calculator;	//!< static pressure / Pa over GNSS altitude / m
+  linear_least_square_fit< float> density_over_altitude_fit;	//!< density / kg/m^3 over altitude / m
     float min_altitude;
     float max_altitude;
     trigger altitude_trigger;
     unsigned decimation_counter;
     pt2 <float, float> altitude_decimation_filter;
     pt2 <float, float> pressure_decimation_filter;
+    float IAS_reference; //!< lower envelope of the IAS
 };
 
 #endif /* AIR_DENSITY_OBSERVER_H_ */

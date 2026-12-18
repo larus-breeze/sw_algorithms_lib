@@ -48,7 +48,7 @@ public:
    matrix & operator =  ( const matrix & right);
    //! multiplication (matrix times vector) -> vector
  vector <datatype, size> operator *( const vector <datatype, size> & right) const;
- //! multiplication (matrix times vector) -> vector
+ //! multiplication (transposed matrix times vector) -> vector, the inverse mapping for a rotation matrix
  vector <datatype, size> reverse_map( const vector <datatype, size> & right) const;
 //! matrix transposition
   void transpose(void)
@@ -62,11 +62,6 @@ public:
 	 }
   }
 
-//#ifdef DEBUG
-//! dump to cout debug helper function
-   void print(void);
-//#endif
-//protected:
 //! matrix implementation as 2 dimensional array of datatype
    datatype e[size][size];
    };
@@ -76,7 +71,7 @@ template <class datatype, int size> matrix <datatype, size>::matrix()
    {
   for( int i=0; i<size; ++i)
      for( int k=0; k<size; ++k)
-        e[i][k]=(i==k) ? 1.0 : 0.0;
+        e[i][k]=(i==k) ? ONE : ZERO;
    }
 
 template<class datatype, int size>
@@ -93,7 +88,7 @@ template<class datatype, int size>
     if (data == 0) // create unity matrix if no initialization
       for (int k = 0; k < size; ++k)
         for (int i = 0; i < size; ++i)
-  	e[k][i] = i==k ? 1.0 : 0.0;
+  	e[k][i] = i==k ? ONE : ZERO;
     else
       for (int k = 0; k < size; ++k)
 	for (int i = 0; i < size; ++i)

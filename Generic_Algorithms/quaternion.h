@@ -36,12 +36,12 @@ template <class datatype > class quaternion: public vector <datatype, 4>
 {
 public:
 	//! constructor from euler angle
-	quaternion( vector <datatype, 3> &init)
+	quaternion( const vector <datatype, 3> &init)
 	{
 		from_euler( init[0], init[1], init[2]);
 	}
 
-	//! constructor from datatype[4]
+	//! default constructor: identity rotation
 	quaternion( )
 	: vector <datatype, 4>({0})
 	  {
@@ -55,6 +55,12 @@ public:
 		       + this->e[1] * this->e[1]
 		       + this->e[2] * this->e[2]
 		       + this->e[3] * this->e[3] ;
+	  if( not ( tmp > (datatype)1e-30)) // no rotation defined (also NaN): identity
+	    {
+	      this->e[0] = ONE;
+	      this->e[1] = this->e[2] = this->e[3] = ZERO;
+	      return;
+	    }
 	  tmp = ONE / tmp;
 	  tmp = SQRT( tmp);
 	  for( int i = 0; i < 4; ++i)
@@ -73,7 +79,13 @@ public:
 
 		//! formula from roenbaeck p34
 		_euler.roll  = ATAN2(  TWO * (e0*e1 + e2*e3) , e0*e0 - e1*e1 - e2*e2 + e3*e3 );
-		_euler.pitch = ASIN(   TWO * (e0*e2 - e3*e1));
+		datatype sin_pitch = TWO * (e0*e2 - e3*e1);
+		// rounding can exceed +-1 near +-90 deg pitch -> NaN
+		if( sin_pitch > ONE)
+		  sin_pitch = ONE;
+		else if( sin_pitch < -ONE)
+		  sin_pitch = -ONE;
+		_euler.pitch = ASIN( sin_pitch);
 		_euler.yaw   = ATAN2(  TWO * (e0*e3 + e1*e2) , e0*e0 + e1*e1 - e2*e2 - e3*e3 );
 		return _euler;
 	}
@@ -111,15 +123,15 @@ public:
 	//! get heading component of attitude
 	datatype get_heading( void) const
 	{
-		datatype e0 = vector<datatype, 4>::e[0];
-		datatype e1 = vector<datatype, 4>::e[1];
-		datatype e2 = vector<datatype, 4>::e[2];
-		datatype e3 = vector<datatype, 4>::e[3];
+		datatype e0 = this->e[0];
+		datatype e1 = this->e[1];
+		datatype e2 = this->e[2];
+		datatype e3 = this->e[3];
 
 		return ATAN2(  TWO * (e0*e3 + e1*e2) , e0*e0 + e1*e1 - e2*e2 - e3*e3 );
 	}
 
-	//! quaternion update using rotation vector
+	//! quaternion update using body rotation increments p, q, r (roll, pitch, yaw axis)
 	void rotate( datatype p, datatype q, datatype r)
 	{
 		datatype e0 = this->e[0];
@@ -158,16 +170,16 @@ public:
 	}
 
 	//! euler angle -> quaternion transformation
-	void from_euler( datatype p, datatype q, datatype r)
+	void from_euler( datatype roll, datatype pitch, datatype yaw)
 	{
 	// 3-2-1: yaw, then pitch, then roll
-		p *= HALF; q *= HALF; r *= HALF;
-		datatype sinphi   = SIN( p);
-		datatype cosphi   = COS( p);
-		datatype sintheta = SIN( q);
-		datatype costheta = COS( q);
-		datatype sinpsi   = SIN( r);
-		datatype cospsi   = COS( r);
+		roll *= HALF; pitch *= HALF; yaw *= HALF;
+		datatype sinphi   = SIN( roll);
+		datatype cosphi   = COS( roll);
+		datatype sintheta = SIN( pitch);
+		datatype costheta = COS( pitch);
+		datatype sinpsi   = SIN( yaw);
+		datatype cospsi   = COS( yaw);
 
 		this->e[0] = cosphi*costheta*cospsi + sinphi*sintheta*sinpsi;
 		this->e[1] = sinphi*costheta*cospsi - cosphi*sintheta*sinpsi;
@@ -215,7 +227,7 @@ public:
 		return result;
 		}
 
-	quaternion <datatype> operator *= ( const quaternion <datatype> & right) //!< quaternion multiplication
+	quaternion <datatype> & operator *= ( const quaternion <datatype> & right) //!< quaternion multiplication
 		{
 		  *this = *this * right;
 		  return *this;
@@ -227,7 +239,7 @@ public:
 
 	  if (trace > ZERO)
 	    {
-	      float S = SQRT(trace + 1.0f) * TWO;
+	      datatype S = SQRT(trace + ONE) * TWO;
 	      this->e[0] = QUARTER * S;
 	      this->e[1] = (m.e[2][1] - m.e[1][2]) / S;
 	      this->e[2] = (m.e[0][2] - m.e[2][0]) / S;
@@ -235,7 +247,7 @@ public:
 	    }
 	  else if (m.e[0][0] > m.e[1][1] && m.e[0][0] > m.e[2][2])
 	    {
-	      datatype S = SQRT(1.0f + m.e[0][0] - m.e[1][1] - m.e[2][2]) * TWO;
+	      datatype S = SQRT(ONE + m.e[0][0] - m.e[1][1] - m.e[2][2]) * TWO;
 	      this->e[0] = (m.e[2][1] - m.e[1][2]) / S;
 	      this->e[1] = QUARTER * S;
 	      this->e[2] = (m.e[0][1] + m.e[1][0]) / S;
@@ -243,7 +255,7 @@ public:
 	    }
 	  else if (m.e[1][1] > m.e[2][2])
 	    {
-	      datatype S = SQRT(1.0f - m.e[0][0] + m.e[1][1] - m.e[2][2]) * TWO;
+	      datatype S = SQRT(ONE - m.e[0][0] + m.e[1][1] - m.e[2][2]) * TWO;
 	      this->e[0] = (m.e[0][2] - m.e[2][0]) / S;
 	      this->e[1] = (m.e[0][1] + m.e[1][0]) / S;
 	      this->e[2] = QUARTER * S;
@@ -251,7 +263,7 @@ public:
 	    }
 	  else
 	    {
-	      datatype S = SQRT(1.0f - m.e[0][0] - m.e[1][1] + m.e[2][2]) * TWO;
+	      datatype S = SQRT(ONE - m.e[0][0] - m.e[1][1] + m.e[2][2]) * TWO;
 	      this->e[0] = (m.e[1][0] - m.e[0][1]) / S;
 	      this->e[1] = (m.e[0][2] + m.e[2][0]) / S;
 	      this->e[2] = (m.e[1][2] + m.e[2][1]) / S;
@@ -259,7 +271,7 @@ public:
 	    }
 	}
 
-	quaternion <datatype> inverse( void)
+	quaternion <datatype> inverse( void) const
 	{
 	  quaternion <datatype> retv;
 	  retv[0] = this->e[0];

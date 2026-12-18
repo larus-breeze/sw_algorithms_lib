@@ -32,19 +32,11 @@
 
 #include "matrix_functions.h"
 
-#if 0
-typedef double computation_float_type;
-#define ARM_MATRIX_INSTANCE arm_matrix_instance_f64
-#define ARM_MAT_TRANS arm_mat_trans_f64
-#define ARM_MAT_MULT arm_mat_mult_f64
-#define ARM_MAT_INVERSE arm_mat_inverse_f64
-#else
 typedef float computation_float_type;
 #define ARM_MATRIX_INSTANCE arm_matrix_instance_f32
 #define ARM_MAT_TRANS arm_mat_trans_f32
 #define ARM_MAT_MULT arm_mat_mult_f32
 #define ARM_MAT_INVERSE arm_mat_inverse_f32
-#endif
 
 class magnetic_calculation_data_t;
 

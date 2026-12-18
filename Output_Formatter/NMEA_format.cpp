@@ -173,15 +173,16 @@ void format_GGA( const D_GNSS_coordinates_t &coordinates, char * &p)
   *p++ = ',';
 
   *p++ = (coordinates.sat_fix_type & 1) != 0 ? '1' : '0';
+
   *p++ = ',';
 
   *p++ = (coordinates.SATS_number) / 10 + '0';
   *p++ = (coordinates.SATS_number) % 10 + '0';
   *p++ = ',';
 
-  *p++ = '1'; // fake HDOP
-  *p++ = '.';
-  *p++ = '0';
+  // we do not have hDOP - but pDOP / 2 is a conservative upper limit
+  to_ascii_n_decimals( (float)(coordinates.pDOP) * 0.005f, 2, p);
+
   *p++ = ',';
 
   to_ascii_n_decimals( coordinates.GNSS_MSL_altitude, 1, p);

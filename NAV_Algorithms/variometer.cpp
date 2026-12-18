@@ -32,10 +32,10 @@ void variometer_t::update_at_100Hz (
     const float3vector &ahrs_acceleration,
     const float3vector &heading_vector,
     float GNSS_negative_altitude,
-    float negative_pressure_altitude,
-    float IAS,
     const float3vector &speed_compensator_wind,
-    bool GNSS_fix_available
+    bool GNSS_fix_available,
+    bool GNSS_new,
+    float GNSS_speed_accuracy
   )
 {
   if( GNSS_fix_available)
@@ -46,29 +46,29 @@ void variometer_t::update_at_100Hz (
     else
 	GNSS_availability_counter = 0;
 
-#if USE_OLD_FASHIONED_PRESSURE_VARIO
-  float vario_uncompensated_pressure = pressure_vario_differentiator.respond( negative_pressure_altitude);
-#else
-  float vario_uncompensated_pressure = KalmanVario_pressure.update (
-      negative_pressure_altitude, ahrs_acceleration[DOWN]);
-#endif
-  float speed_compensation_IAS = kinetic_energy_differentiator.respond ( IAS * IAS * ONE_DIV_BY_GRAVITY_TIMES_2);
-  vario_averager_pressure.respond ( speed_compensation_IAS - vario_uncompensated_pressure); // -> positive on positive energy gain
+  // GNSS + INS vertical channel, NED: reports negative velocity if *climbing* !
+  // Runs always: it predicts with the acceleration, fuses GNSS only at new epochs
+  // and initializes itself at the first fix
+  KalmanVario_GNSS.update( ahrs_acceleration[DOWN], GNSS_new, GNSS_fix_available,
+			   GNSS_negative_altitude, gnss_velocity[DOWN], GNSS_speed_accuracy);
 
   // prepare GNSS vario data if we have a stable sat fix
-  if ( GNSS_availability_counter > GNSS_FIX_EVALUATION_DELAY)
+  if ( ( GNSS_availability_counter > GNSS_FIX_EVALUATION_DELAY) && KalmanVario_GNSS.is_valid())
     {
-      // The Kalman-filter-based un-compensated variometer in NED-system reports negative if *climbing* !
-      KalmanVario_GNSS.update ( GNSS_negative_altitude, gnss_velocity[DOWN], ahrs_acceleration[DOWN]);
-
       // 3d acceleration from the AHRS and from the vertical Kalman filter
       float3vector acceleration = ahrs_acceleration;
-      // the vertical component comes from the Kalman Vario, effective value without gravitation
-      acceleration[DOWN] = KalmanVario_GNSS.get_x ( KalmanVario_PVA_t::ACCELERATION_OBSERVED);
+      // the vertical component comes from the Kalman Vario or ins_vel, effective value without gravitation
+      acceleration[DOWN] = vertical_acceleration_down();
 
-      // horizontal kalman filter for velocity and acceleration in the air- (not ground) system
-      Kalman_v_a_observer_N.update ( gnss_velocity[NORTH] - speed_compensator_wind[NORTH], ahrs_acceleration[NORTH]);
-      Kalman_v_a_observer_E.update ( gnss_velocity[EAST]  - speed_compensator_wind[EAST],  ahrs_acceleration[EAST]);
+      // velocity and acceleration in the air- (not ground) system:
+      // horizontal from the INS-GNSS fusion (ins_vel), wind subtracted directly,
+      // vertical from the GNSS vario. Without ins_vel: GNSS velocity and AHRS acceleration
+      float3vector fused_air_velocity = ins_valid ? ins_velocity : gnss_velocity;
+      fused_air_velocity[NORTH] -= speed_compensator_wind[NORTH];
+      fused_air_velocity[EAST]  -= speed_compensator_wind[EAST];
+      fused_air_velocity[DOWN]   = vertical_velocity_down();
+      float3vector fused_acceleration = ins_valid ? ins_acceleration : ahrs_acceleration;
+      fused_acceleration[DOWN]   = vertical_acceleration_down();
 
       // compute our kinetic energy in the air-system
       float specific_energy = (
@@ -78,48 +78,62 @@ void variometer_t::update_at_100Hz (
 	  * ONE_DIV_BY_GRAVITY_TIMES_2;
 
       // speed-compensation type 1 = scalar product( air_velocity , acceleration) / g;
-      speed_compensation_INS_GNSS_1 = ( gnss_velocity - speed_compensator_wind) * acceleration * RECIP_GRAVITY;
+      // horizontal wind only, as everywhere in the speed compensation: the vertical component of the
+      // wind estimate is dominated by the angle-of-attack error (several m/s), not by vertical air motion
+      float3vector gnss_air_velocity = gnss_velocity;
+      gnss_air_velocity[NORTH] -= speed_compensator_wind[NORTH];
+      gnss_air_velocity[EAST]  -= speed_compensator_wind[EAST];
+      speed_compensation_INS_GNSS_1 = gnss_air_velocity * acceleration * RECIP_GRAVITY;
 
-      // speed compensation type 2 = air velocity * acceleration , both Kalman-filtered
-      speed_compensation_kalman_2 =
-	   (Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY) * Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION)
-	  + Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY) * Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION)
-	  + KalmanVario_GNSS.get_x (KalmanVario_PVA_t::VARIO) * KalmanVario_GNSS.get_x ( KalmanVario_PVA_t::ACCELERATION_OBSERVED))
-	  * RECIP_GRAVITY;
+      // speed compensation type 2 = air velocity * acceleration, both from the INS-GNSS fusion
+      speed_compensation_kalman_2 = fused_air_velocity * fused_acceleration * RECIP_GRAVITY;
 
       // speed compensation type 3 comes from the derivative of the specific energy
       speed_compensation_energy_3 = specific_energy_differentiator.respond ( specific_energy);
 
       // speed-compensation type 4 is the product of acceleration and velocity, both calculated along the heading axis
-      float3vector kalman_air_velocity;
-      kalman_air_velocity[NORTH] = Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY);
-      kalman_air_velocity[EAST]  = Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::VELOCITY);
-      kalman_air_velocity[DOWN]  = KalmanVario_GNSS.get_x (  	   KalmanVario_PVA_t::VARIO);
-      float air_velocity_projected = kalman_air_velocity * heading_vector;
-
-      acceleration[NORTH] = Kalman_v_a_observer_N.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION);
-      acceleration[EAST]  = Kalman_v_a_observer_E.get_x ( Kalman_V_A_Aoff_observer_t::ACCELERATION);
-      acceleration[DOWN]  = KalmanVario_GNSS.get_x (	    KalmanVario_PVA_t::ACCELERATION_OBSERVED);
-      float acceleration_projected = acceleration * heading_vector;
+      float air_velocity_projected = fused_air_velocity * heading_vector;
+      float acceleration_projected = fused_acceleration * heading_vector;
 
       speed_compensation_projected_4 = air_velocity_projected * acceleration_projected * RECIP_GRAVITY;
 
-      // blending of three mechanisms for speed-compensation
-      GNSS_INS_speedcomp_fusioner.respond( 0.3333333f * (speed_compensation_INS_GNSS_1 + speed_compensation_kalman_2 + speed_compensation_projected_4), speed_compensation_energy_3);
-
-      // keep this as a reference
-      // GNSS_INS_speedcomp_fusioner.respond( 0.5 * (speed_compensation_INS_GNSS_1 + speed_compensation_kalman_2), speed_compensation_energy_3);
-
-      vario_averager_GNSS.respond ( GNSS_INS_speedcomp_fusioner.get_value() - KalmanVario_GNSS.get_x( KalmanVario_PVA_t::VARIO));
+      // complementary filter: type 2 for the high frequencies, type 3 for the low frequencies.
+      // Type 1 is diagnostic only: the delayed GNSS velocity times the current acceleration gives a
+      // circling bias (about -0.9 m/s), and its acceleration is not bias corrected: an inaccurate
+      // sensor orientation leaks gravity into it (up to +2.5 m/s in straight flight).
+      // Type 4 is diagnostic only: the projection on the body axis drops (v.z)(a.z) and (v.y)(a.y),
+      // i.e. angle of attack / sideslip times normal / lateral acceleration. This leads the kinetic
+      // energy rate by 300..500 ms in pull-ups and biases it in circling (about +0.8 / -1.0 m/s).
+      // Type 2 alone would not need the complementary filter with an accurate sensor orientation,
+      // the filter keeps it unbiased if the orientation is inaccurate or ins_vel is not available.
+      GNSS_INS_speedcomp_fusioner.respond( speed_compensation_kalman_2, speed_compensation_energy_3);
+      vario_averager_GNSS.respond ( GNSS_INS_speedcomp_fusioner.get_value() - vertical_velocity_down());
     }
 }
 
-void variometer_t::reset(float pressure_negative_altitude, float GNSS_negative_altitude)
+//! pressure vario, update @ 100 Hz
+void variometer_t::update_pressure_vario (
+    float negative_pressure_altitude,
+    const float3vector &ahrs_acceleration,
+    const float3vector &heading_vector,
+    float TAS
+  )
 {
-  KalmanVario_GNSS.reset( GNSS_negative_altitude, - GRAVITY);
-#if USE_OLD_FASHIONED_PRESSURE_VARIO
-  pressure_vario_differentiator.initialize( pressure_negative_altitude);
-#else
+  float vario_uncompensated_pressure = KalmanVario_pressure.update (
+      negative_pressure_altitude, ahrs_acceleration[DOWN]);
+  // d/dt( TAS^2 / 2g) alone picks up every horizontal gust ( TAS * d gust/dt / g), so it only provides
+  // the low frequencies. The high frequencies come from TAS * inertial acceleration along the body x axis,
+  // which gusts do not affect; its accelerometer bias is constant along the body axis and removed by the fusion.
+  float3vector inertial_acceleration = ahrs_acceleration; // NAV frame, gravity included
+  inertial_acceleration[DOWN] += GRAVITY;
+  float speed_compensation_inertial = TAS * ( inertial_acceleration * heading_vector) * RECIP_GRAVITY;
+  float speed_compensation_energy   = kinetic_energy_differentiator.respond ( TAS * TAS * ONE_DIV_BY_GRAVITY_TIMES_2);
+  pressure_speedcomp_fusioner.respond( speed_compensation_inertial, speed_compensation_energy);
+  vario_pressure_unfiltered = pressure_speedcomp_fusioner.get_value() - vario_uncompensated_pressure; // -> positive on positive energy gain
+  vario_averager_pressure.respond ( vario_pressure_unfiltered);
+}
+
+void variometer_t::reset(float pressure_negative_altitude)
+{
   KalmanVario_pressure.reset( pressure_negative_altitude, - GRAVITY);
-#endif
 }

@@ -1,0 +1,188 @@
+/***********************************************************************//**
+ * @file		KalmanVario_UDU.cpp
+ * @brief		GNSS vertical channel with time-varying Kalman gain (INSLIB UDU)
+ * @license 		This project is released under the GNU Public License GPL-3.0
+ **************************************************************************/
+
+#include "KalmanVario_UDU.h"
+#include "embedded_math.h"
+#include "NAV_tuning_parameters.h" // GRAVITY
+#include "kalman_udu.h"
+#include "linalg.h"
+#include <string.h>
+#include <fenv.h>
+
+// the analyzer traps floating-point exceptions, the firmware (newlib) has no FE_* flags
+#if defined( FE_UNDERFLOW) && defined( FE_INEXACT)
+#define MASK_FE_UNDERFLOW 1
+#else
+#define MASK_FE_UNDERFLOW 0
+#endif
+
+namespace
+{
+  constexpr float SAMPLE_TIME = 0.01f;		//!< 100 Hz
+  constexpr float INITIAL_ALTITUDE_STDDEV = 5.0f;
+  constexpr float INITIAL_VELOCITY_STDDEV = 1.0f;
+  constexpr float INITIAL_CORRECTION_STDDEV = 0.5f;
+  constexpr unsigned MAX_SAMPLES_WITHOUT_FIX = 1000; //!< 10 s dead reckoning, then restart at the next fix
+}
+
+const KalmanVario_UDU_t::config_t KalmanVario_UDU_t::default_config =
+  {
+    0.1f,	// acc_noise
+    0.01f,	// acc_correction_drift
+    0.01f,	// altitude_process_noise
+    2.0f,	// altitude_stddev
+    1.0f,	// velocity_stddev_factor
+    0.03f,	// velocity_stddev_min
+    9.0f	// chi2_threshold (3 sigma)
+  };
+
+KalmanVario_UDU_t::KalmanVario_UDU_t( const config_t &configuration)
+  : config( configuration),
+    x{ 0.0f },
+    U{ 0.0f },
+    d{ 0.0f },
+    history{ { 0.0f } },
+    head( 0),
+    delay_samples( 8),
+    samples_without_fix( 0),
+    initialized( false),
+    net_acceleration_down( 0.0f)
+{
+}
+
+void KalmanVario_UDU_t::set_GNSS_delay_ms( unsigned delay_ms)
+{
+  unsigned samples = (delay_ms + 5) / 10;
+  if( samples < 1)
+    samples = 1;
+  if( samples > HISTORY - 1)
+    samples = HISTORY - 1;
+  delay_samples = samples;
+}
+
+void KalmanVario_UDU_t::initialize( float negative_altitude, float velocity_down)
+{
+  x[NEGATIVE_ALTITUDE] = negative_altitude;
+  x[VELOCITY_DOWN] = velocity_down;
+  x[ACCELERATION_CORRECTION] = 0.0f;
+
+  mateye( U, N);
+  d[NEGATIVE_ALTITUDE] = SQR( INITIAL_ALTITUDE_STDDEV);
+  d[VELOCITY_DOWN] = SQR( INITIAL_VELOCITY_STDDEV);
+  d[ACCELERATION_CORRECTION] = SQR( INITIAL_CORRECTION_STDDEV);
+
+  for( unsigned i = 0; i < HISTORY; ++i)
+    {
+      history[i][0] = negative_altitude;
+      history[i][1] = velocity_down;
+    }
+  initialized = true;
+}
+
+//! x_k = Phi * x_k-1 + B * a, as INSLIB baro_alt_predict, NED instead of up
+void KalmanVario_UDU_t::predict( float net_acceleration)
+{
+  const float dt = SAMPLE_TIME;
+  const float dt2h = 0.5f * dt * dt;
+
+  x[NEGATIVE_ALTITUDE] += dt * x[VELOCITY_DOWN] + dt2h * net_acceleration;
+  x[VELOCITY_DOWN] += dt * net_acceleration;
+
+  float Phi[N * N];
+  float G[N * N];
+  float Q[N];
+  mateye( Phi, N);
+  MAT_ELEM( Phi, 0, 1, N, N) = dt;
+  MAT_ELEM( Phi, 0, 2, N, N) = dt2h;
+  MAT_ELEM( Phi, 1, 2, N, N) = dt;
+  mateye( G, N);
+  Q[NEGATIVE_ALTITUDE] = SQR( config.altitude_process_noise) * dt;
+  Q[VELOCITY_DOWN] = SQR( config.acc_noise) * dt;
+  Q[ACCELERATION_CORRECTION] = SQR( config.acc_correction_drift) * dt;
+
+  kalman_udu_predict( NULL, U, d, Phi, G, Q, N, N); // state propagated above
+}
+
+//! scalar fusion of a residual observing state 'index', chi2-downweighted
+void KalmanVario_UDU_t::fuse( unsigned index, float residual, float variance)
+{
+  // H P H' with H = unit vector: row 'index' of U, weighted by d
+  float HPHt = d[index];
+  for( unsigned k = index + 1; k < N; ++k)
+    HPHt += SQR( MAT_ELEM( U, index, k, N, N)) * d[k];
+
+  if( config.chi2_threshold > 0.0f)
+    {
+      float limit = config.chi2_threshold * (HPHt + variance);
+      if( SQR( residual) > limit) // outlier: inflate the variance to put it onto the gate
+	variance = SQR( residual) / config.chi2_threshold - HPHt;
+    }
+
+  float H[N] = { 0.0f };
+  H[index] = 1.0f;
+  kalman_udu_scalar( x, U, d, residual, variance, H, N);
+}
+
+void KalmanVario_UDU_t::update( float acceleration_down, bool GNSS_new, bool GNSS_fix,
+				float GNSS_negative_altitude, float GNSS_velocity_down, float speed_accuracy)
+{
+  if( GNSS_fix)
+    samples_without_fix = 0;
+  else if( samples_without_fix < MAX_SAMPLES_WITHOUT_FIX)
+    ++samples_without_fix;
+  else
+    initialized = false; // too long without GNSS: restart at the next fix
+
+  if( not initialized)
+    {
+      net_acceleration_down = acceleration_down + GRAVITY;
+      if( GNSS_new and GNSS_fix)
+	initialize( GNSS_negative_altitude, GNSS_velocity_down);
+      return;
+    }
+
+  // tiny covariance terms underflow harmlessly in the UDU math,
+  // but the analyzer traps FE_UNDERFLOW: mask only that one here (as AHRS_ins_vel)
+#if MASK_FE_UNDERFLOW
+  fenv_t fp_environment;
+  feholdexcept( &fp_environment);
+#endif
+
+  net_acceleration_down = acceleration_down + GRAVITY + x[ACCELERATION_CORRECTION];
+  predict( net_acceleration_down);
+
+  head = (head + 1) % HISTORY;
+  history[head][0] = x[NEGATIVE_ALTITUDE];
+  history[head][1] = x[VELOCITY_DOWN];
+
+  if( GNSS_new and GNSS_fix)
+    {
+      // residuals against the state at the time of validity of the measurement
+      const unsigned then = (head + HISTORY - delay_samples) % HISTORY;
+      float velocity_stddev = config.velocity_stddev_factor * speed_accuracy;
+      if( not ( velocity_stddev > config.velocity_stddev_min)) // also catches NaN
+	velocity_stddev = config.velocity_stddev_min;
+
+      // the error is assumed constant over the delay: a correction of the present state
+      // by the first fusion also applies to the past state of the second one
+      const float altitude_before = x[NEGATIVE_ALTITUDE];
+      fuse( VELOCITY_DOWN, GNSS_velocity_down - history[then][1], SQR( velocity_stddev));
+      fuse( NEGATIVE_ALTITUDE,
+	    GNSS_negative_altitude - history[then][0] - (x[NEGATIVE_ALTITUDE] - altitude_before),
+	    SQR( config.altitude_stddev));
+    }
+
+#if MASK_FE_UNDERFLOW
+  feclearexcept( FE_UNDERFLOW | FE_INEXACT);
+  feupdateenv( &fp_environment);
+#endif
+}
+
+float KalmanVario_UDU_t::get_velocity_stddev( void) const
+{
+  // P = U diag(d) U': P[1][1] = d[1] + U[1][2]^2 d[2]
+  return SQRT( d[VELOCITY_DOWN] + SQR( MAT_ELEM( U, 1, 2, N, N)) * d[ACCELERATION_CORRECTION]);
+}
