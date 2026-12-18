@@ -40,79 +40,104 @@ template<typename sample_type>
       variance_slope( sample_type()),
       id(0)
       {}
-      sample_type y_offset;
+    sample_type y_offset;
     sample_type slope;
     sample_type variance_offset;
     sample_type variance_slope;
     uint32_t id; //!< channel identifier (for logging)
   };
 
-//! @brief linear least square fit for  y = a + b * x
+/**
+ * @brief linear least square fit for  y = a + b * x, numerically stable in float32
+ *
+ * Raw power sums ( sum x^2 - (sum x)^2 / n ) cancel catastrophically when the data
+ * have a large offset compared to their spread (e.g. pressure 85000 Pa varying by
+ * a few 1000 Pa, altitude 1500 m varying by 300 m). Here the data are centered
+ * on the fly (weighted Welford / West algorithm):
+ *   means, Sxx = sum w (x - mean_x)^2 and Sxy = sum w (x - mean_x)(y - mean_y).
+ * The residual sum of squares is accumulated from the recursive residuals
+ *   SSE += w e^2 / ( 1 + w h),  e = a-priori prediction error of the new sample,
+ *   h = 1 / W + (x - mean_x)^2 / Sxx (leverage before the update),
+ * i.e. only from non-negative terms, instead of Syy - Sxy^2 / Sxx
+ * (which loses all digits when the fit is good).
+ * Exact in exact arithmetic, results identical to the textbook formulas.
+ */
 template<typename sample_type, typename evaluation_type=sample_type>
   class linear_least_square_fit
   {
   public:
     linear_least_square_fit (void)
-    : sum_x(ZERO),
-      sum_y(ZERO),
-      sum_xx(ZERO),
-      sum_yy(ZERO),
-      sum_xy(ZERO),
-      n(ZERO)
+    : weight_sum(ZERO),
+      mean_x(ZERO),
+      mean_y(ZERO),
+      Sxx(ZERO),
+      Sxy(ZERO),
+      SSE(ZERO)
     {}
+
+    //! add a sample, optionally weighted ( 2 = sample counted twice)
     void
-    add_value (const sample_type x, const sample_type y)
+    add_value (const sample_type x_sample, const sample_type y_sample, const evaluation_type weight = (evaluation_type)ONE)
     {
-      sum_x += x;
-      sum_xx += x * x;
-      sum_y += y;
-      sum_yy += y * y;
-      sum_xy += x * y;
-      ++n;
+      const evaluation_type x = (evaluation_type)x_sample;
+      const evaluation_type y = (evaluation_type)y_sample;
+      const evaluation_type dx = x - mean_x; // deviation from the means before the update
+      const evaluation_type dy = y - mean_y;
+
+      if( weight_sum > (evaluation_type)ZERO)
+	{
+	  // a-priori residual against the present fit and its leverage
+	  evaluation_type slope = (evaluation_type)ZERO;
+	  evaluation_type leverage = (evaluation_type)ONE / weight_sum;
+	  if( Sxx > (evaluation_type)ZERO)
+	    {
+	      slope = Sxy / Sxx;
+	      leverage += dx * dx / Sxx;
+	      SSE += weight * SQR( dy - slope * dx) / ( (evaluation_type)ONE + weight * leverage);
+	    }
+	  else if( dx == (evaluation_type)ZERO) // all x identical so far: the line is free in y only
+	    SSE += weight * SQR( dy) / ( (evaluation_type)ONE + weight * leverage);
+	  // else: the first sample with a new x defines the slope, no residual
+	}
+
+      weight_sum += weight;
+      const evaluation_type fraction = weight / weight_sum;
+      mean_x += dx * fraction;
+      mean_y += dy * fraction;
+      // dx * ( x - new mean_x) = dx^2 * ( 1 - fraction)
+      const evaluation_type remaining = (evaluation_type)ONE - fraction;
+      Sxx += weight * dx * dx * remaining;
+      Sxy += weight * dx * dy * remaining;
     }
+
     void
     reset (void)
     {
-      sum_x = sum_xx = sum_y = sum_yy = sum_xy = n = ZERO;
+      weight_sum = mean_x = mean_y = Sxx = Sxy = SSE = ZERO;
     }
+
+    //! halve the weight of all samples collected so far (means unchanged)
     void forget_older_data( void)
     {
-      float factor = 0.5f;
-      sum_x *= factor;
-      sum_xx *= factor;
-      sum_y *= factor;
-      sum_yy *= factor;
-      sum_xy *= factor;
-      n *= factor;
+      const evaluation_type factor = (evaluation_type)0.5f;
+      weight_sum *= factor;
+      Sxx *= factor;
+      Sxy *= factor;
+      SSE *= factor;
     }
 
     bool evaluate (evaluation_type &a, evaluation_type &b, evaluation_type &variance_a, evaluation_type &variance_b) const
     {
-      if( n < 3)
+      if( weight_sum < (evaluation_type)3)
 	return false;
-
-      evaluation_type inv_n = (evaluation_type)ONE / n;
-
-      evaluation_type x_mean = (evaluation_type)sum_x * inv_n;
-      evaluation_type Qx = (evaluation_type)sum_xx - inv_n * sum_x * sum_x;
-
-      if( Qx < MIN_X_AC_POWER)
+      if( Sxx < (evaluation_type)MIN_X_AC_POWER)
 	return false;
-
-      evaluation_type invQx = (evaluation_type)ONE / Qx;
-      evaluation_type Qy = (evaluation_type)sum_yy - inv_n * sum_y * sum_y;
-      evaluation_type Qxy = (evaluation_type)sum_xy - inv_n * sum_x * sum_y;
-
-      evaluation_type Vyx = (Qy - Qxy * Qxy / Qx) / (n - TWO);
-      if( Vyx < (evaluation_type)ZERO) // rounding on (almost) perfectly linear data
-	Vyx = ZERO;
-
-      b = Qxy * invQx;
-      a = sum_y * inv_n - b * x_mean;
-
-      variance_a = Vyx * (inv_n + SQR( x_mean) * invQx);
-      variance_b = Vyx * invQx;
-
+      evaluation_type invSxx = (evaluation_type)ONE / Sxx;
+      evaluation_type Vyx = SSE / ( weight_sum - (evaluation_type)TWO); // residual variance, never < 0
+      b = Sxy * invSxx;
+      a = mean_y - b * mean_x;
+      variance_a = Vyx * ( (evaluation_type)ONE / weight_sum + SQR( mean_x) * invSxx);
+      variance_b = Vyx * invSxx;
       return true;
     }
 
@@ -120,35 +145,35 @@ template<typename sample_type, typename evaluation_type=sample_type>
     {
       return evaluate (r.y_offset, r.slope, r.variance_offset, r.variance_slope);
     }
+
     unsigned
     get_count (void) const
     {
-      return (unsigned) n;
+      return (unsigned) weight_sum;
     }
+
     //! 0 without samples
-    sample_type get_mean_y( void) const
+    evaluation_type get_mean_y( void) const
     {
-      if( not ( n > ZERO))
-	return sample_type();
-      return sum_y / n;
+      return mean_y;
     }
+
     //! 0 without samples
-    sample_type get_mean_x( void) const
+    evaluation_type get_mean_x( void) const
     {
-      if( not ( n > ZERO))
-	return sample_type();
-      return sum_x / n;
+      return mean_x;
     }
+
   private:
     //! minimum x variance * n for a meaningful slope
     static constexpr float MIN_X_AC_POWER = 1.0f;
 
-    sample_type sum_x;
-    sample_type sum_y;
-    sample_type sum_xx;
-    sample_type sum_yy;
-    sample_type sum_xy;
-    sample_type n;
+    evaluation_type weight_sum;	//!< number of samples, weighted
+    evaluation_type mean_x;
+    evaluation_type mean_y;
+    evaluation_type Sxx;	//!< sum of weighted squared x deviations
+    evaluation_type Sxy;	//!< sum of weighted x-y deviation products
+    evaluation_type SSE;	//!< weighted residual sum of squares
   };
 
 #endif /* LINEAR_LEAST_SQUARE_FIT_H_ */

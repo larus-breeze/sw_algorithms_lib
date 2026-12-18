@@ -153,6 +153,46 @@ static void test_least_square_fit( void)
   linear_least_square_result<float> r;
   check( fit.evaluate( r), "least squares: evaluation possible");
   check( fabsf( r.y_offset - 3.0f) < 1e-4f && fabsf( r.slope - 0.5f) < 1e-5f, "least squares: exact line recovered");
+
+  // air density observer data: large offsets, small spread, good fit.
+  // float32 must agree with double on the slope and on the residual-based slope variance
+  linear_least_square_fit<float> f32;
+  linear_least_square_fit<double> f64;
+  uint32_t random = 12345;
+  for( int i = 0; i < 200; ++i)
+    {
+      random = random * 1664525u + 1013904223u;
+      float noise = (float)( random >> 8) / 8388608.0f - 1.0f; // uniform -1 .. 1
+      float altitude = 4500.0f + 3.0f * (float)i;
+      float pressure = 57000.0f - 7.5f * ( altitude - 4500.0f) + 3.0f * noise; // Pa
+      f32.add_value( altitude, pressure);
+      f64.add_value( altitude, pressure);
+    }
+  linear_least_square_result<float> r32;
+  linear_least_square_result<double> r64;
+  check( f32.evaluate( r32) && f64.evaluate( r64), "least squares: float32 evaluation possible");
+  check( fabs( r32.slope / r64.slope - 1.0) < 1e-5, "least squares: float32 slope with large offsets");
+  check( fabs( sqrt( r32.variance_slope / r64.variance_slope) - 1.0) < 1e-2, "least squares: float32 slope variance");
+  check( fabs( r32.y_offset - r64.y_offset) < 2.0, "least squares: float32 offset");
+
+  // weight 2 equals a duplicated sample, forgetting keeps the line
+  linear_least_square_fit<double> twice, weighted;
+  const double xs[] = { 1.0, 2.0, 4.0, 7.0}, ys[] = { 2.0, 2.9, 5.2, 7.9};
+  for( unsigned i = 0; i < 4; ++i)
+    {
+      twice.add_value( xs[i], ys[i]);
+      if( i == 2)
+	twice.add_value( xs[i], ys[i]);
+      weighted.add_value( xs[i], ys[i], i == 2 ? 2.0 : 1.0);
+    }
+  linear_least_square_result<double> rt, rw;
+  twice.evaluate( rt);
+  weighted.evaluate( rw);
+  check( fabs( rt.slope - rw.slope) < 1e-12 && fabs( rt.variance_slope - rw.variance_slope) < 1e-12,
+	 "least squares: weight 2 equals a duplicated sample");
+  weighted.forget_older_data();
+  weighted.evaluate( rt);
+  check( fabs( rt.slope - rw.slope) < 1e-12 && weighted.get_count() == 2, "least squares: forgetting keeps the line");
 }
 
 static void test_ascii_formatting( void)

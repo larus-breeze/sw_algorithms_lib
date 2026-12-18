@@ -37,7 +37,7 @@ air_data_result air_density_observer_t::feed_metering( float pressure, float GNS
     return air_data;
   decimation_counter = AIR_DENSITY_DECIMATION;
 
-  density_QFF_calculator.add_value( GNSS_altitude * 100.0f, pressure);
+  density_QFF_calculator.add_value( GNSS_altitude, pressure);
 
   // initial range setup
   if( min_altitude == ZERO)
@@ -64,7 +64,7 @@ air_data_result air_density_observer_t::feed_metering( float pressure, float GNS
     return air_data;
 
   // process last acquisition phase data
-  linear_least_square_result<evaluation_type> result;
+  linear_least_square_result<float> result;
   bool result_valid = density_QFF_calculator.evaluate( result);
 
   if( not result_valid) // discard data if result is questionable
@@ -73,10 +73,10 @@ air_data_result air_density_observer_t::feed_metering( float pressure, float GNS
       return air_data;
     }
 
-  air_data.QFF = (float)(result.y_offset);
-  float density = 100.0f * (float)(result.slope) * - RECIP_GRAVITY;
+  air_data.QFF = result.y_offset;
+  float density = result.slope * - RECIP_GRAVITY; // dp/dh = - density * g
 
-  float reference_altitude = density_QFF_calculator.get_mean_x() * 0.01f;
+  float reference_altitude = density_QFF_calculator.get_mean_x();
   float std_density =
       reference_altitude * reference_altitude *   0.000000003547494f
       -0.000115412739613f * reference_altitude +1.224096628212817f;

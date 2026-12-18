@@ -29,12 +29,8 @@
 #include "Linear_Least_Square_Fit.h"
 #include "trigger.h"
 
-typedef double evaluation_type;
-typedef int64_t measurement_type; // signed: GNSS altitude may be < 0
-
 #define ALTITUDE_TRIGGER_HYSTERESIS	50.0f
-#define MAX_ALLOWED_SLOPE_VARIANCE	1e-8 // 3e-9
-#define MAX_ALLOWED_OFFSET_VARIANCE	200
+#define MAX_ALLOWED_SLOPE_VARIANCE	1e-4f // (Pa/m)^2, pressure over altitude
 #define MINIMUM_ALTITUDE_RANGE		250.0f
 #define MAXIMUM_ALTITUDE_RANGE		500.0f
 #define AIR_DENSITY_DECIMATION		20
@@ -79,8 +75,8 @@ public:
     density_QFF_calculator.reset();
   }
 private:
-  linear_least_square_fit< measurement_type, evaluation_type> density_QFF_calculator;
-  linear_least_square_fit< float, float> density_over_altitude_fit;
+  linear_least_square_fit< float> density_QFF_calculator;	//!< static pressure / Pa over GNSS altitude / m
+  linear_least_square_fit< float> density_over_altitude_fit;	//!< density / kg/m^3 over altitude / m
     float min_altitude;
     float max_altitude;
     trigger altitude_trigger;
