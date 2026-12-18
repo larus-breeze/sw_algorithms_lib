@@ -194,7 +194,7 @@ private:
     update_at_100_Hz( input, external_mag_measurement);
     IMU_data_timestamp = input.timestamp;
     ++ counter_10Hz;
-    if( counter_10Hz >= 9)
+    if( counter_10Hz >= 10)
       {
 	counter_10Hz = 0;
 	update_status_flags();
