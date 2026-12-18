@@ -33,19 +33,19 @@ template <class basetype, class datatype>
    {
 public:
   //! constructor taking Ti, Ts and initial values
-     integrator( basetype Tintegrator, basetype Tsampling, const datatype& init_value = 0)
-        : time_constant( Tsampling / Tintegrator), value( init_value)
+     integrator( basetype Tintegrator, basetype Tsampling, const datatype& init_value = datatype())
+        : gain( Tsampling / Tintegrator), value( init_value)
         {};
 
-     //! constructor taking sampling-time only
+     //! constructor taking sampling-time only (Tintegrator = 1)
       integrator( basetype Tsampling)
-	 : time_constant( Tsampling ), value( 0)
+	 : gain( Tsampling ), value()
 	 {};
 
 //! update integrator taking next input value
-   const datatype & response( datatype & right)
+   const datatype & response( const datatype & right)
       {
-        value += right * time_constant;
+        value += right * gain;
         return value;
       };
 
@@ -68,8 +68,8 @@ public:
       };
 
 private:
-//! sampling time
-   basetype time_constant;
+//! Tsampling / Tintegrator
+   basetype gain;
 //! maintains current integrator output
    datatype value;
    };

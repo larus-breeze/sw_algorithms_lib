@@ -1,14 +1,14 @@
 project(sw_sensor_algorithms)
 
 set(SOURCE_FILES
+    Generic_Algorithms/microphone_analysis.cpp
     Generic_Algorithms/serial_io.cpp
     NAV_Algorithms/AHRS.cpp
     NAV_Algorithms/air_density_observer.cpp
     NAV_Algorithms/atmosphere.cpp
     NAV_Algorithms/earth_induction_model.cpp
     NAV_Algorithms/KalmanVario.cpp
-    NAV_Algorithms/KalmanVario_PVA.cpp
-    NAV_Algorithms/Kalman_V_A_Aoff_observer.cpp
+    NAV_Algorithms/KalmanVario_UDU.cpp
     NAV_Algorithms/navigator.cpp
     NAV_Algorithms/persistent_data.cpp
     NAV_Algorithms/setup_tester.cpp
@@ -38,6 +38,7 @@ set(HEADER_FILES
     Generic_Algorithms/Linear_Least_Square_Fit.h
     Generic_Algorithms/matrix.h
     Generic_Algorithms/mean_and_variance_finder.h
+    Generic_Algorithms/microphone_analysis.h
     Generic_Algorithms/pt2.h
     Generic_Algorithms/quaternion.h
     Generic_Algorithms/ringbuffer.h
@@ -55,8 +56,7 @@ set(HEADER_FILES
     NAV_Algorithms/variometer.h
     NAV_Algorithms/GNSS.h
     NAV_Algorithms/KalmanVario.h
-    NAV_Algorithms/KalmanVario_PVA.h
-    NAV_Algorithms/Kalman_V_A_Aoff_observer.h
+    NAV_Algorithms/KalmanVario_UDU.h
     NAV_Algorithms/navigator.h
     NAV_Algorithms/NAV_tuning_parameters.h
     NAV_Algorithms/organizer.h

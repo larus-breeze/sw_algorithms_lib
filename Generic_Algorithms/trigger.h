@@ -25,6 +25,8 @@
 #ifndef TRIGGER_H_
 #define TRIGGER_H_
 
+#include "embedded_math.h"
+
 //! Hysteresis-based triggering on input data
 class trigger
 {

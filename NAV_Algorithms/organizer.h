@@ -86,6 +86,13 @@ public:
   //! initialization of the AHRS taking configuration data
   void initialize_before_measurement( void);
   
+  //! receiver accuracy estimates, not part of the logged GNSS record,
+  //! call before on_new_information() with the GNSS record
+  void update_GNSS_noise( const GNSS_noise_t &noise)
+  {
+    navigator.update_GNSS_noise( noise);
+  }
+
   // poor man's RTTI input ;-)
   bool on_new_information( const input_data_t &input)
   {
@@ -139,6 +146,11 @@ public:
       navigator.report_data ( data);
       observations.static_sensor_temperature = sensor_temperature;
       observations.supply_voltage = supply_voltage;
+    }
+
+    const navigator_t & get_navigator( void) const
+    {
+      return navigator;
     }
 
     void cleanup_after_landing( void)
@@ -200,6 +212,14 @@ private:
     return true;
   }
 
+  //! date for the magnetic model: the GNSS year is 2-digit (uint8_t, years since 2000)
+  static float decimal_year( const D_GNSS_coordinates_t &c)
+  {
+    if( c.month < 1 || c.month > 12) // no plausible date: use the navigator default
+      return 2027.0f;
+    return 2000.0f + (float)c.year + ((float)c.month - 1.0f + ((float)c.day - 1.0f) / 31.0f) / 12.0f;
+  }
+
   bool on_new_information( const D_GNSS_coordinates_t &input)
   {
     update_GNSS_data( input);
@@ -221,7 +241,7 @@ private:
 	if( magnetic_induction_update_counter > MAGNETIC_UPDATE_TIME_TENTH_SECS)
 	  {
 	    magnetic_induction_update_counter=0;
-	    navigator.update_geo_data( (float)(input.latitude), (float)(input.longitude));
+	    navigator.update_geo_data( (float)(input.latitude), (float)(input.longitude), decimal_year( input));
 	  }
       }
     return true;
@@ -247,6 +267,20 @@ private:
         else
           {
     	update_system_state_clear(MAGNETIC_DISTURBANCE_BAD);
+          }
+
+        bool GNSS_available = (system_state & GNSS_AVAILABLE) != 0;
+        if( navigator.is_airborne() && navigator.get_system_error_condition( GNSS_available))
+          {
+    	if( system_error_counter < SYSTEM_ERROR_DELAY_TENTH_SECS)
+    	  ++system_error_counter;
+    	else
+    	  update_system_state_set(SYSTEM_ERROR);
+          }
+        else
+          {
+    	system_error_counter = 0;
+    	update_system_state_clear(SYSTEM_ERROR);
           }
       }
 
@@ -348,6 +382,7 @@ private:
   float QNH_offset;   		//!< static pressure sensor offset
 
   unsigned magnetic_induction_update_counter; //!< timer for declination+inclination update
+  unsigned system_error_counter; //!< duration of the present in-flight error / 0.1s
   vector_average_organizer_t vector_average_organizer;
   vector_average_collection_t vector_average_collection;
   bool fine_tune_sensor_attitude_in_progress;

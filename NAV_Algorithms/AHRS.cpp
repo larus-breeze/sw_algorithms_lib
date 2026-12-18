@@ -140,10 +140,12 @@ AHRS_type::AHRS_type (float sampling_time)
   heading_difference_AHRS_DGNSS(0.0f),
   cross_acc_correction(0.0f),
   magnetic_control_gain(1.0f),
+  recip_square_field_strength( 1.0f / SQR( EARTH_INDUCTION_AVERAGE)),
   magnetic_calibration_updated( false),
   external_magnetic_calibration_updated( false),
   mag_calibration_complete( false),
   external_mag_calibration_complete( false),
+  calibration_learning( true),
   TAS_diff( 1.0f, 0.01f)
 {
   update_magnetic_loop_gain(); // adapt to magnetic inclination
@@ -198,9 +200,7 @@ AHRS_type::update (const float3vector &gyro, const float3vector &acc,
   else
     {
 	handle_magnetic_induction (mag, external_mag, external_mag_valid, gyro, false);
-	update_compass( gyro, acc, GNSS_acceleration);
-	//	update_blind( gyro, acc, mag, TAS);
-	//	update_experimental(gyro, acc, GNSS_acceleration);
+	update_blind( gyro, acc, mag, TAS); // no GNSS: IMU, magnetometer and TAS only
     }
 }
 
@@ -434,7 +434,7 @@ void AHRS_type::update_blind (
 
   float3vector mag_correction_nav = nav_induction.vector_multiply(expected_nav_induction);
 
-  mag_correction_nav *= 10.0f; // symmetric to acceleration
+  mag_correction_nav *= 10.0f * recip_square_field_strength; // symmetric to acceleration
   nav_correction[DOWN]  = 0;
 
   nav_correction += mag_correction_nav;
@@ -448,47 +448,6 @@ void AHRS_type::update_blind (
 
   gyro_correction = gyro_correction + gyro_integrator * I_GAIN;
 
-  gyro_correction_power = SQR( gyro_correction[0]) + SQR( gyro_correction[1]) +SQR( gyro_correction[2]);
-
-  // feed quaternion update with corrected sensor readings
-  update_attitude (acc, gyro + gyro_correction, body_induction);
-}
-
-/**
- * @brief  update attitude from IMU data and magnetometer
- */
-void AHRS_type::update_experimental (
-  const float3vector &gyro,
-  const float3vector &acc,
-  const float3vector &GNSS_acceleration)
-{
-  float3vector nav_acceleration = body2nav * acc;
-  float3vector nav_induction = body2nav * body_induction;
-
-  nav_acceleration = GNSS_delay_compensation.respond(nav_acceleration);
-
-  float3vector mag_difference = expected_nav_induction - nav_induction;
-
-  float3vector acc_difference;
-  acc_difference[ NORTH] = GNSS_acceleration[NORTH] - nav_acceleration[NORTH];
-  acc_difference[ EAST] =  GNSS_acceleration[EAST] - nav_acceleration[EAST];
-
-  float3vector gravity;
-  gravity[DOWN] = - GRAVITY;
-  nav_correction = gravity.vector_multiply(acc_difference);
-  nav_correction = nav_correction * RECIP_GRAVITY; // divide by 9.81
-  nav_correction += expected_nav_induction.vector_multiply(mag_difference);
-
-  cross_acc_correction = // vector cross product GNSS-acc und INS-acc -> heading error
-	   + nav_acceleration[NORTH] * GNSS_acceleration[EAST]
-	   - nav_acceleration[EAST]  * GNSS_acceleration[NORTH];
-  nav_correction[DOWN] += cross_acc_correction * 0.005;
-
-
-  gyro_correction = body2nav.reverse_map (nav_correction);
-  gyro_integrator += gyro_correction; // update integrator
-
-  gyro_correction = gyro_correction * 0.3f + gyro_integrator * 0.00004f;
   gyro_correction_power = SQR( gyro_correction[0]) + SQR( gyro_correction[1]) +SQR( gyro_correction[2]);
 
   // feed quaternion update with corrected sensor readings
@@ -525,6 +484,9 @@ void AHRS_type::handle_magnetic_induction (
   expected_body_induction = body2nav.reverse_map (expected_nav_induction);
 
   body_induction_error = body_induction - expected_body_induction;
+
+  if( not calibration_learning)
+    return;
 
   // only here we get fresh magnetic entropy
   if (circling_state == CIRCLING)

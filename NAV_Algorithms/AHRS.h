@@ -133,11 +133,6 @@ public:
     return attitude.get_down ();
   }
 
-  inline float get_cross_acc_correction (void) const
-  {
-    return cross_acc_correction;
-  }
-
   inline const float3vector get_orientation (void) const
   {
     float3vector retv;
@@ -199,12 +194,6 @@ public:
   }
 
   //! update the AHRS taking magnetic compass data as a reference
-  void update_experimental (
-    const float3vector &gyro,
-    const float3vector &acc,
-    const float3vector &GNSS_acceleration);
-
-  //! update the AHRS taking magnetic compass data as a reference
   void update_compass (
     const float3vector &gyro,
     const float3vector &acc,
@@ -218,22 +207,12 @@ public:
       float GNSS_heading);
 
   //! update the AHRS taking only the acceleration as a reference
-  void update_ACC_only (const float3vector &gyro, const float3vector &acc,
-    const float3vector &mag,
-    const float3vector &GNSS_acceleration);
-
-  //! update the AHRS taking only the acceleration as a reference
   void update_blind (
       const float3vector &gyro,
       const float3vector &acc,
       const float3vector &mag,
       float TAS
       );
-
-  float getHeadingDifferenceAhrsDgnss () const
-  {
-    return heading_difference_AHRS_DGNSS;
-  }
 
   float getMagneticDisturbance () const
   {
@@ -255,6 +234,12 @@ public:
     return gyro_correction_power;
   }
 
+  //! false: do not feed the (shared) compass calibrators, e.g. when another AHRS does it
+  void set_calibration_learning (bool enable)
+  {
+    calibration_learning = enable;
+  }
+
 private:
   enum heading_type
   {
@@ -274,14 +259,21 @@ private:
   void update_attitude (const float3vector &acc, const float3vector &gyro,
 		   const float3vector &mag);
 
+  //! the loop gains were tuned on a unit-length field; the induction is in microtesla now:
+  //! the correction terms are products of two induction vectors, so they scale with 1 / |B|^2
   void update_magnetic_loop_gain (void)
   {
+    float field_strength = expected_nav_induction.abs();
     float expected_horizontal_induction = SQRT(
 	SQR(expected_nav_induction[EAST])+SQR(expected_nav_induction[NORTH]));
-    if (expected_horizontal_induction < 0.001f) // fail-safe default
-      magnetic_control_gain = M_H_GAIN;
+    if (expected_horizontal_induction < 0.001f * EARTH_INDUCTION_AVERAGE) // fail-safe default
+      {
+	field_strength = EARTH_INDUCTION_AVERAGE;
+	magnetic_control_gain = M_H_GAIN / SQR( field_strength);
+      }
     else
-      magnetic_control_gain = M_H_GAIN / expected_horizontal_induction;
+      magnetic_control_gain = M_H_GAIN / ( expected_horizontal_induction * field_strength);
+    recip_square_field_strength = ONE / SQR( field_strength);
   }
 
   flight_state_t
@@ -317,11 +309,13 @@ private:
   float heading_difference_AHRS_DGNSS;
   float cross_acc_correction;
   float magnetic_control_gain; //!< declination-dependent magnetic control loop gain
+  float recip_square_field_strength; //!< 1 / |B|^2, scales induction products to the unit-field tuning
 
   bool magnetic_calibration_updated;
   bool external_magnetic_calibration_updated;
   bool mag_calibration_complete;
   bool external_mag_calibration_complete;
+  bool calibration_learning; //!< feed compass_calibrator_3D while circling (default)
 
   float3vector body_induction;
   float3vector body_induction_error;

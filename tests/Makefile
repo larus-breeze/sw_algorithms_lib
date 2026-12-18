@@ -22,8 +22,11 @@ LIB_SOURCES := $(wildcard $(LIB)/Generic_Algorithms/*.cpp $(LIB)/NAV_Algorithms/
 ARM_MATH_SOURCES := $(wildcard $(LIB)/ARM_math/*.c)
 TEST_SOURCES := test_regression.cpp $(LIB)/Output_Formatter/ascii_support.cpp \
                 $(LIB)/Persistent_Data/CRC16_table.cpp $(LIB)/Persistent_Data/CRC32_software.cpp \
-                $(LIB)/Persistent_Data/flexible_log_file.cpp
-TEST_C_SOURCES := $(LIB)/INSLIB/magnetic_model.c
+                $(LIB)/Persistent_Data/flexible_log_file.cpp $(LIB)/NAV_Algorithms/KalmanVario_UDU.cpp \
+                $(LIB)/Generic_Algorithms/microphone_analysis.cpp
+# INSLIB C sources needed by the tested library parts
+INSLIB_SOURCES := $(LIB)/INSLIB/kalman_udu.c $(LIB)/INSLIB/linalg.c $(LIB)/INSLIB/miniblas.c \
+                  $(LIB)/INSLIB/magnetic_model.c
 
 # language standards and flags as in sw_sensor's release builds (see its README, "Release toolchain")
 CXXSTD   := -std=gnu++14 -fno-exceptions -fno-rtti
@@ -37,17 +40,24 @@ QEMU          := qemu-system-arm -M mps2-an386 -nographic -semihosting-config en
 .PHONY: host target target-compile clean
 
 host:
-	mkdir -p $(BUILD)
-	$(CC) $(CSTD) -O2 -Wall $(INCLUDES) -c $(TEST_C_SOURCES) -o $(BUILD)/magnetic_model_host.o
-	$(CXX) $(CXXSTD) -O2 -Wall -DDEVELOPMENT_ADDITIONS=1 $(DEFINES) $(INCLUDES) $(TEST_SOURCES) $(BUILD)/magnetic_model_host.o -lm -o $(BUILD)/test_host
+	mkdir -p $(BUILD)/host
+	@for f in $(INSLIB_SOURCES); do \
+	  $(CC) $(CSTD) -O2 -Wall $(INCLUDES) -c $$f -o $(BUILD)/host/$$(basename $$f).o || exit 1; \
+	done
+	$(CXX) $(CXXSTD) -O2 -Wall -DDEVELOPMENT_ADDITIONS=1 $(DEFINES) $(INCLUDES) $(TEST_SOURCES) \
+	  $(patsubst $(LIB)/INSLIB/%,$(BUILD)/host/%.o,$(INSLIB_SOURCES)) -lm -o $(BUILD)/test_host
 	$(BUILD)/test_host
 
 target:
 	mkdir -p $(BUILD)
 	$(TARGET_PREFIX)gcc $(TARGET_FLAGS) -O2 $(CSTD) -c target/startup.c -o $(BUILD)/startup.o
-	$(TARGET_PREFIX)gcc $(TARGET_FLAGS) $(OPT) $(CSTD) -Wall $(INCLUDES) -c $(TEST_C_SOURCES) -o $(BUILD)/magnetic_model$(OPT).o
+	mkdir -p $(BUILD)/target$(OPT)
+	@for f in $(INSLIB_SOURCES); do \
+	  $(TARGET_PREFIX)gcc $(TARGET_FLAGS) $(OPT) $(CSTD) -Wall $(INCLUDES) -c $$f -o $(BUILD)/target$(OPT)/$$(basename $$f).o || exit 1; \
+	done
 	$(TARGET_PREFIX)g++ $(TARGET_FLAGS) $(OPT) $(CXXSTD) -Wall $(DEFINES) $(INCLUDES) --specs=rdimon.specs \
-	  -T target/mps2_an386.ld -Wl,--no-warn-rwx-segments $(TEST_SOURCES) $(BUILD)/magnetic_model$(OPT).o $(BUILD)/startup.o -lm -o $(BUILD)/test_target$(OPT).elf
+	  -T target/mps2_an386.ld -Wl,--no-warn-rwx-segments $(TEST_SOURCES) \
+	  $(patsubst $(LIB)/INSLIB/%,$(BUILD)/target$(OPT)/%.o,$(INSLIB_SOURCES)) $(BUILD)/startup.o -lm -o $(BUILD)/test_target$(OPT).elf
 	timeout 600 $(QEMU) -kernel $(BUILD)/test_target$(OPT).elf
 
 target-compile:
@@ -56,7 +66,7 @@ target-compile:
 	  echo "$$f"; \
 	  $(TARGET_PREFIX)g++ $(TARGET_FLAGS) $(OPT) $(CXXSTD) $(INCLUDES) -c $$f -o $(BUILD)/objects/$$(basename $$f).o || exit 1; \
 	done
-	@for f in $(ARM_MATH_SOURCES); do \
+	@for f in $(ARM_MATH_SOURCES) $(INSLIB_SOURCES); do \
 	  echo "$$f"; \
 	  $(TARGET_PREFIX)gcc $(TARGET_FLAGS) $(OPT) $(CSTD) $(INCLUDES) -c $$f -o $(BUILD)/objects/$$(basename $$f).o || exit 1; \
 	done

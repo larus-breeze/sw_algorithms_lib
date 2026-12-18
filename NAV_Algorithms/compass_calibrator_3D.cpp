@@ -206,6 +206,16 @@ bool compass_calibrator_3D_t::calculate( void)
 
 #if PRINT_3D_MAG_PARAMETERS
 
+  // gain of the transfer matrix: RMS of its 9 coefficients, = k for k * rotation matrix.
+  // With the induction in microtesla it is about the earth field per raw sensor unit.
+  float square_sum = 0.0f;
+  for( unsigned k=0; k < AXES; ++k)
+    for( unsigned i=1; i<PARAMETERS; ++i) // without the offset
+      square_sum += SQR( c[next_buffer][k][i]);
+  float gain = SQRT( square_sum / (float)AXES);
+  if( not ( gain > 1e-6f))
+    gain = ONE;
+
   float variance_sum = 0.0f;
   for( unsigned k=0; k < AXES; ++k)
 	{
@@ -215,22 +225,26 @@ bool compass_calibrator_3D_t::calculate( void)
 	      variance_sum += SQR(c[0][k][i]-c[1][k][i]); // compute difference power
 	    }
 	}
-  printf(" Delta Std dev. = %e\n\n", SQRT( variance_sum / AXES / PARAMETERS));
+  // relative to the gain: comparable to the logs from the time of the unit-length expected field
+  printf(" Delta Std dev. = %e\n\n", SQRT( variance_sum / AXES / PARAMETERS) / gain);
+  printf("Gain = %f\n", gain);
 
   // matrix diagonalization:
   // split the observed sensor transfer matrix into a pure rotation and nonorthogonality + gain
+  // the quaternion extraction requires unit scale: divide by the gain
   float3matrix m;
-  m.e[0][0]=c[next_buffer][0][1]; // we drop the offset components here ( [*][0] )
-  m.e[0][1]=c[next_buffer][0][2];
-  m.e[0][2]=c[next_buffer][0][3];
+  float recip_gain = ONE / gain;
+  m.e[0][0]=c[next_buffer][0][1] * recip_gain; // we drop the offset components here ( [*][0] )
+  m.e[0][1]=c[next_buffer][0][2] * recip_gain;
+  m.e[0][2]=c[next_buffer][0][3] * recip_gain;
 
-  m.e[1][0]=c[next_buffer][1][1];
-  m.e[1][1]=c[next_buffer][1][2];
-  m.e[1][2]=c[next_buffer][1][3];
+  m.e[1][0]=c[next_buffer][1][1] * recip_gain;
+  m.e[1][1]=c[next_buffer][1][2] * recip_gain;
+  m.e[1][2]=c[next_buffer][1][3] * recip_gain;
 
-  m.e[2][0]=c[next_buffer][2][1];
-  m.e[2][1]=c[next_buffer][2][2];
-  m.e[2][2]=c[next_buffer][2][3];
+  m.e[2][0]=c[next_buffer][2][1] * recip_gain;
+  m.e[2][1]=c[next_buffer][2][2] * recip_gain;
+  m.e[2][2]=c[next_buffer][2][3] * recip_gain;
 
   quaternion<float> q1;
   q1.from_rotation_matrix(m);

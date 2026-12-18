@@ -27,23 +27,22 @@
 
 #include "vector.h"
 
-//! multi-dimensional integrator
+//! multi-dimensional differentiator
 template <class basetype, class datatype>
  class differentiator
    {
 public:
 //! constructor taking sampling-time and initial value
-   differentiator( basetype Tdiff, basetype Tsampling, const datatype& init_value = 0)
-      : time_constant( Tdiff / Tsampling),
+   differentiator( basetype Tdiff, basetype Tsampling, const datatype& init_value = datatype())
+      : gain( Tdiff / Tsampling),
 	old_value( init_value),
-	differentiation(),
 	output()
       {};
 
    //! update differentiator taking next input value
     datatype respond( const datatype & right)
        {
-	  output = (right-old_value) * time_constant;
+	  output = (right-old_value) * gain;
 	  old_value = right;
 	  return output;
        };
@@ -67,11 +66,10 @@ public:
       };
 
 private:
-//! sampling time
-   basetype time_constant;
-//! maintains old output
+//! Tdiff / Tsampling
+   basetype gain;
+//! maintains old input
    datatype old_value;
-   datatype differentiation;
    datatype output;
    };
 

@@ -16,6 +16,8 @@
 #include "abstract_EEPROM_storage.h"
 #include "flexible_log_file.h"
 #include "CRC32.h"
+#include "KalmanVario_UDU.h"
+#include "microphone_analysis.h"
 #include "magnetic_model.h"
 #include "wmm_test_vectors.h" // INSLIB's own reference values
 #include "wmm_reference.h"   // WMM2025 at soaring sites, see tools/make_wmm_reference.py
@@ -156,6 +158,13 @@ static void test_log_record_headers( void)
   log_buffer[2] ^= 1;
   log_buffer[0] ^= 0x00010000;
   check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 0, "log v2: corrupted CRC rejected");
+
+  // size field 0 (corrupted header): rejected before the size is used.
+  // 0x5E9B is the CRC16 that matches this header in format version 1.
+  log_buffer[0] = 0x5E9B000B;
+  check( flexible_log_file_t::verify_record_get_size( log_buffer) == 0, "log v1: size 0 rejected despite matching CRC");
+  log_buffer[0] = 0x0000000B; // previously the CRC32 ran over 0xFFFFFFFF words here
+  check( flexible_log_file_t::verify_record_get_size( log_buffer, 2) == 0, "log v2: size 0 rejected");
 }
 
 static void test_quaternion( void)
@@ -187,6 +196,46 @@ static void test_least_square_fit( void)
   linear_least_square_result<float> r;
   check( fit.evaluate( r), "least squares: evaluation possible");
   check( fabsf( r.y_offset - 3.0f) < 1e-4f && fabsf( r.slope - 0.5f) < 1e-5f, "least squares: exact line recovered");
+
+  // air density observer data: large offsets, small spread, good fit.
+  // float32 must agree with double on the slope and on the residual-based slope variance
+  linear_least_square_fit<float> f32;
+  linear_least_square_fit<double> f64;
+  uint32_t random = 12345;
+  for( int i = 0; i < 200; ++i)
+    {
+      random = random * 1664525u + 1013904223u;
+      float noise = (float)( random >> 8) / 8388608.0f - 1.0f; // uniform -1 .. 1
+      float altitude = 4500.0f + 3.0f * (float)i;
+      float pressure = 57000.0f - 7.5f * ( altitude - 4500.0f) + 3.0f * noise; // Pa
+      f32.add_value( altitude, pressure);
+      f64.add_value( altitude, pressure);
+    }
+  linear_least_square_result<float> r32;
+  linear_least_square_result<double> r64;
+  check( f32.evaluate( r32) && f64.evaluate( r64), "least squares: float32 evaluation possible");
+  check( fabs( r32.slope / r64.slope - 1.0) < 1e-5, "least squares: float32 slope with large offsets");
+  check( fabs( sqrt( r32.variance_slope / r64.variance_slope) - 1.0) < 1e-2, "least squares: float32 slope variance");
+  check( fabs( r32.y_offset - r64.y_offset) < 2.0, "least squares: float32 offset");
+
+  // weight 2 equals a duplicated sample, forgetting keeps the line
+  linear_least_square_fit<double> twice, weighted;
+  const double xs[] = { 1.0, 2.0, 4.0, 7.0}, ys[] = { 2.0, 2.9, 5.2, 7.9};
+  for( unsigned i = 0; i < 4; ++i)
+    {
+      twice.add_value( xs[i], ys[i]);
+      if( i == 2)
+	twice.add_value( xs[i], ys[i]);
+      weighted.add_value( xs[i], ys[i], i == 2 ? 2.0 : 1.0);
+    }
+  linear_least_square_result<double> rt, rw;
+  twice.evaluate( rt);
+  weighted.evaluate( rw);
+  check( fabs( rt.slope - rw.slope) < 1e-12 && fabs( rt.variance_slope - rw.variance_slope) < 1e-12,
+	 "least squares: weight 2 equals a duplicated sample");
+  weighted.forget_older_data();
+  weighted.evaluate( rt);
+  check( fabs( rt.slope - rw.slope) < 1e-12 && weighted.get_count() == 2, "least squares: forgetting keeps the line");
 }
 
 static void test_ascii_formatting( void)
@@ -204,6 +253,180 @@ static void test_ascii_formatting( void)
     }
 }
 
+// ---- GNSS + INS vertical channel (KalmanVario_UDU) ------------------------
+
+//! synthetic flight: true net acceleration, accelerometer with bias, GNSS delayed and at 10 Hz
+struct vertical_channel_simulation
+{
+  enum { DELAY = 7 }; // samples, as SINGLE_GNSS_DELAY
+  KalmanVario_UDU_t filter;
+  float h, v, a;			// truth, NED
+  float past_h[DELAY + 1], past_v[DELAY + 1];
+  unsigned sample;
+  uint32_t noise_state;
+  float noise_amplitude;
+
+  vertical_channel_simulation( float climb_rate)
+    : h( -1000.0f), v( -climb_rate), a( 0.0f), sample( 0), noise_state( 12345u), noise_amplitude( 0.0f)
+  {
+    filter.set_GNSS_delay_ms( DELAY * 10);
+    for( unsigned i = 0; i <= DELAY; ++i)
+      past_h[i] = h, past_v[i] = v;
+  }
+  float noise( void) // uniform -1 .. 1, reproducible on host and target
+  {
+    noise_state = noise_state * 1664525u + 1013904223u;
+    return (float)( noise_state >> 8) / (float)( 1u << 23) - 1.0f;
+  }
+  void step( bool fix = true)
+  {
+    h += 0.01f * v + 0.00005f * a;
+    v += 0.01f * a;
+    for( unsigned i = DELAY; i > 0; --i)
+      past_h[i] = past_h[i - 1], past_v[i] = past_v[i - 1];
+    past_h[0] = h, past_v[0] = v;
+    // measured + g = acceleration - correction, true correction -0.1 m/s^2
+    float measured = a + 0.1f - GRAVITY + noise_amplitude * noise();
+    bool GNSS_new = fix && ( sample % 10 == 0);
+    filter.update( measured, GNSS_new, fix, past_h[DELAY], past_v[DELAY], 0.1f);
+    ++sample;
+  }
+  void run( float seconds, bool fix = true)
+  {
+    for( unsigned i = 0; i < (unsigned)( seconds * 100.0f + 0.5f); ++i)
+      step( fix);
+  }
+};
+
+static void test_vertical_channel( void)
+{
+  {
+    vertical_channel_simulation sim( 2.0f);
+    sim.noise_amplitude = 1.0f; // rms 0.577 m/s^2
+    sim.run( 110.0f);
+    float sum = 0.0f;
+    for( unsigned i = 0; i < 1000; ++i)
+      {
+	sim.step();
+	sum += sim.filter.get_acceleration_down();
+      }
+    float acceleration_mean = sum / 1000.0f;
+    check( sim.filter.is_valid(), "UDU vario: initialized at the first fix");
+    check( fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) + 2.0f) < 0.05f, "UDU vario: constant climb, velocity");
+    check( fabsf( sim.filter.get_x( KalmanVario_UDU_t::ACCELERATION_CORRECTION) + 0.1f) < 0.03f, "UDU vario: accelerometer bias estimated");
+    printf( "UDU vario: mean net acceleration %.3f m/s^2 (standard error of the noise 0.018)\n", (double)acceleration_mean);
+    check( fabsf( acceleration_mean) < 0.07f, "UDU vario: net acceleration bias corrected");
+    check( fabsf( sim.filter.get_x( KalmanVario_UDU_t::NEGATIVE_ALTITUDE) - sim.h) < 0.5f, "UDU vario: altitude");
+  }
+  {
+    // pull-up: 2 m/s^2 for 1 s, noise-free
+    vertical_channel_simulation sim( 0.0f);
+    sim.run( 60.0f);
+    float max_velocity_error = 0.0f, acceleration_after_200ms = 0.0f;
+    sim.a = 2.0f;
+    for( unsigned i = 0; i < 300; ++i)
+      {
+	if( i == 100)
+	  sim.a = 0.0f;
+	sim.step();
+	if( i == 19)
+	  acceleration_after_200ms = sim.filter.get_acceleration_down();	// unfiltered: immediate
+	float error = fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - sim.v);
+	if( error > max_velocity_error)
+	  max_velocity_error = error;
+      }
+    printf( "UDU vario step: acceleration after 200 ms %.3f m/s^2, max velocity error %.3f m/s\n",
+	    (double)acceleration_after_200ms, (double)max_velocity_error);
+    check( fabsf( acceleration_after_200ms - 2.0f) < 0.02f, "UDU vario: acceleration step response");
+    check( max_velocity_error < 0.1f, "UDU vario: velocity follows an acceleration step");
+  }
+  {
+    vertical_channel_simulation sim( 1.0f);
+    sim.run( 60.0f);
+    sim.run( 5.0f, false);
+    check( sim.filter.is_valid() && fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - sim.v) < 0.2f,
+	   "UDU vario: dead reckoning during a short GNSS outage");
+    sim.run( 6.0f, false);
+    check( ! sim.filter.is_valid(), "UDU vario: invalid after a long GNSS outage");
+    sim.run( 30.0f);
+    check( sim.filter.is_valid() && fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - sim.v) < 0.05f,
+	   "UDU vario: restart after the outage");
+  }
+}
+
+// feed a sine (amplitude relative to full scale) plus tiny noise for 3 s
+static microphone_record_t microphone_tone( float frequency, float amplitude, unsigned *records = 0)
+{
+  microphone_analysis_t analysis;
+  uint32_t random = 12345;
+  unsigned n_records = 0;
+  for( unsigned i = 0; i < 3 * (unsigned)MIC_SAMPLE_RATE_HZ; ++i)
+    {
+      random = random * 1664525u + 1013904223u;
+      float noise = ((float)(random >> 8) / 16777216.0f - 0.5f) * 2e-5f;
+      float x = amplitude * sinf( 2.0f * (float)M_PI * frequency * (float)i / MIC_SAMPLE_RATE_HZ) + noise;
+      if( analysis.update( (int32_t)( x * 2147483647.0f)))
+	++n_records;
+    }
+  if( records)
+    *records = n_records;
+  return analysis.get_record();
+}
+
+static void test_microphone_analysis( void)
+{
+  unsigned records;
+  microphone_record_t r = microphone_tone( 150.0f, 0.0f, &records);
+  // 3 s = 0.5 s settling + 10 records of 250 ms
+  check( records == 10, "microphone: record rate");
+  check( r.ENL == ENL_BASELINE && r.status == 0, "microphone: baseline 010 without noise");
+
+  {
+    microphone_analysis_t analysis;
+    for( unsigned i = 0; i < 8000; ++i)
+      analysis.update( 0);
+    check( analysis.get_ENL() == ENL_UNSERVICEABLE
+	   && (analysis.get_record().status & MIC_STATUS_NO_SIGNAL), "microphone: no signal reported as 000");
+  }
+
+  r = microphone_tone( ENL_CENTER_FREQUENCY_HZ, 0.05012f); // -26 dBFS
+  check( r.ENL >= 890 && r.ENL <= 910, "microphone: ENL calibration point");
+  check( fabsf( r.ENL_band_dBFS + 26.0f) < 0.5f, "microphone: ENL band level");
+  check( microphone_tone( ENL_CENTER_FREQUENCY_HZ, 0.5f).ENL == ENL_MAXIMUM, "microphone: ENL saturates at 999");
+
+  // bell shaped sensitivity around the center frequency
+  unsigned enl_center = microphone_tone( 150.0f, 0.03f).ENL;
+  unsigned enl_50 = microphone_tone( 50.0f, 0.03f).ENL;
+  unsigned enl_400 = microphone_tone( 400.0f, 0.03f).ENL;
+  unsigned enl_2000 = microphone_tone( 2000.0f, 0.03f).ENL;
+  check( enl_center > 2 * enl_50 && enl_center > 2 * enl_400 && enl_400 > enl_2000 && enl_2000 < 30,
+	 "microphone: ENL band-pass");
+
+  r = microphone_tone( 1000.0f, 0.5f); // -6 dBFS
+  check( fabsf( r.broadband_dBFS + 6.0f) < 0.3f, "microphone: broadband level");
+  check( fabsf( r.peak_dBFS + 6.0f) < 0.1f, "microphone: peak level");
+  check( fabsf( r.band_dBFS[MIC_BAND_1KHZ] + 6.0f) < 0.3f, "microphone: 1 kHz band level");
+  check( r.band_dBFS[MIC_BAND_1KHZ - 1] < -6.0f - 15.0f && r.band_dBFS[MIC_BAND_1KHZ + 1] < -6.0f - 15.0f,
+	 "microphone: neighbour bands attenuated");
+  check( r.record_count == 10, "microphone: record counter");
+
+  // every band at its own center frequency, lowest and highest included
+  bool all_bands_ok = true;
+  for( unsigned i = 0; i < MIC_BANDS; ++i)
+    {
+      microphone_record_t b = microphone_tone( microphone_analysis_t::band_center_frequency( i), 0.1f); // -20 dBFS
+      if( fabsf( b.band_dBFS[i] + 20.0f) > 0.3f)
+	all_bands_ok = false;
+    }
+  check( all_bands_ok, "microphone: all third-octave bands calibrated");
+
+  // the decimators must keep frequencies above an octave's band from
+  // folding into it: 3 kHz would alias to 1 kHz at a 4 kHz rate
+  r = microphone_tone( 3000.0f, 0.5f);
+  check( r.band_dBFS[MIC_BAND_1KHZ] < -6.0f - 30.0f && r.band_dBFS[MIC_BAND_1KHZ - 3] < -6.0f - 30.0f,
+	 "microphone: no aliasing into lower octaves");
+}
+
 int main( void)
 {
   test_eeprom_file_system();
@@ -212,6 +435,8 @@ int main( void)
   test_quaternion();
   test_least_square_fit();
   test_ascii_formatting();
+  test_vertical_channel();
+  test_microphone_analysis();
   test_magnetic_model();
 
   printf( "%u checks, %u failed\n", checks, failures);

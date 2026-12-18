@@ -37,7 +37,7 @@ public:
 	  old_HP_input(0)
       {}
 
-  void respond( type HP_input, type LP_input)
+  type respond( type HP_input, type LP_input)
   {
     type new_output =
 	    LP_input * (ONE + a1)
@@ -46,6 +46,7 @@ public:
 	  - old_output * a1 ;
     old_HP_input = HP_input;
     old_output = new_output;
+    return new_output;
   }
 
   type get_value( void) const

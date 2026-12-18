@@ -37,6 +37,26 @@
 #include "airborne_detector.h"
 #include "wind_observer.h"
 #include "magnetic_model.h"
+#include "AHRS_ins_vel.h"
+#include "netto_vario.h"
+#include "pressure_vario.h"
+
+//! navigator runs a second AHRS "ahrs_magnetic": AHRS_type for development,
+//! or AHRS_ins_vel_t (which with INS_VEL_MAIN_AHRS is the main AHRS)
+#define NAV_SECOND_AHRS ( DEVELOPMENT_ADDITIONS || INS_VEL_2ND_AHRS)
+
+//! AHRS_type "ahrs" runs as the main AHRS, or for comparison in development.
+//! Not in the hardware build with INS_VEL_MAIN_AHRS: ins_vel is the only AHRS.
+#define NAV_RUN_AHRS_TYPE ( DEVELOPMENT_ADDITIONS || ! INS_VEL_MAIN_AHRS)
+
+//! experimental: AHRS_type "ahrs" runs GNSS-free (update_blind) as the second AHRS
+//! and feeds the pressure vario, which then needs no GNSS at all
+#ifndef BLIND_2ND_AHRS
+#define BLIND_2ND_AHRS 0
+#endif
+#if BLIND_2ND_AHRS && ! ( INS_VEL_MAIN_AHRS && NAV_RUN_AHRS_TYPE)
+#error "BLIND_2ND_AHRS needs INS_VEL_MAIN_AHRS and AHRS_type running as the second AHRS"
+#endif
 
 //! organizes horizontal navigation, wind observation and variometer
 class navigator_t
@@ -45,9 +65,15 @@ public:
   navigator_t (void)
       : body_acceleration(float3vector()),
 	body_gyro(float3vector()),
+#if NAV_RUN_AHRS_TYPE
 	ahrs (0.01f),
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
+#if INS_VEL_2ND_AHRS
+	 ahrs_magnetic (),
+#else
 	 ahrs_magnetic (0.01f),
+#endif
 #endif
 	 atmosphere (101325.0f),
 	 variometer(),
@@ -63,6 +89,7 @@ public:
 	 GNSS_speed(0),
 	 GNSS_track(0),
 	 GNSS_speed_accuracy(),
+	 GNSS_noise(),
 	 GNSS_acceleration(),
 	 GNSS_heading(),
 	 GNSS_negative_altitude( ZERO),
@@ -71,15 +98,30 @@ public:
 	 vario_integrator( SLOW_SAMPLING_TIME / configuration( VARIO_INT_TC) ),
 	 TAS_averager(1.0f / 1.0f / 100.0f),
 	 IAS_averager(1.0f / 1.0f / 100.0f)
-  {};
+#if INS_VEL_2ND_AHRS
+	 , GNSS_velocity_new( false)
+#endif
+	 , GNSS_new_for_vario( false)
+  {
+#if INS_VEL_MAIN_AHRS
+    // only the main AHRS may feed the shared compass calibrators
+#if NAV_RUN_AHRS_TYPE
+    ahrs.set_calibration_learning( false);
+#endif
+    ahrs_magnetic.set_calibration_learning( true);
+#endif
+  };
 
   void tune(void)
   {
     variometer.tune();
+    pressure_vario.tune( PURE_PRESSURE_VARIO_T63);
     vario_integrator.tune( SLOW_SAMPLING_TIME / configuration( VARIO_INT_TC) );
     user_wind_observer.tune();
+#if NAV_RUN_AHRS_TYPE
     ahrs.tune();
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
     ahrs_magnetic.tune();
 #endif
   }
@@ -89,9 +131,11 @@ public:
     float value[3];
     magnetic_field_ned_uT( latitude_deg, longitude_deg, year, value);
     float3vector vec_value( value);
+#if NAV_RUN_AHRS_TYPE
     ahrs.update_magnetic_induction_data( vec_value);
     ahrs.set_earth_rotation( latitude_deg);
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
     ahrs_magnetic.update_magnetic_induction_data( vec_value);
     ahrs_magnetic.set_earth_rotation( latitude_deg);
 #endif
@@ -123,7 +167,7 @@ public:
 
   bool get_magnetic_disturbance_bad_status(void)
   {
-    if (ahrs.getMagneticDisturbance() > MAGNETIC_DISTURBANCE_LIMIT)
+    if (main_ahrs().getMagneticDisturbance() > MAGNETIC_DISTURBANCE_LIMIT)
 	return true;
     return false;
   }
@@ -168,14 +212,28 @@ public:
 
   void set_from_acc_mag ( const float3vector &acc, const float3vector &mag)
   {
+#if NAV_RUN_AHRS_TYPE
     ahrs.attitude_setup(acc, mag);
-#if DEVELOPMENT_ADDITIONS
+#if NAV_SECOND_AHRS
+#if INS_VEL_2ND_AHRS
+    eulerangle<ftype> e = ahrs.get_euler(); // start from AHRS_type's acc + calibrated mag setup
+    ahrs_magnetic.set_from_euler( e.roll, e.pitch, e.yaw);
+#else
     ahrs_magnetic.attitude_setup(acc, mag);
+#endif
+#endif
+#else
+    ahrs_magnetic.attitude_setup(acc, mag); // ins_vel is the only AHRS
 #endif
   }
   void set_from_euler ( float r, float n, float y)
   {
+#if NAV_RUN_AHRS_TYPE
     ahrs.set_from_euler(r, n, y);
+#endif
+#if NAV_SECOND_AHRS
+    ahrs_magnetic.set_from_euler(r, n, y);
+#endif
   }
   /**
    * @brief update absolute pressure
@@ -187,9 +245,10 @@ public:
     air_pressure_resampler_100Hz_10Hz.respond(pressure);
   }
 
-  void reset_altitude( float GNSS_altitude)
+  //! the GNSS vario initializes its altitude itself at the first GNSS fix
+  void reset_altitude( float /* GNSS_altitude */)
   {
-    variometer.reset( atmosphere.get_negative_pressure_altitude(), - GNSS_altitude);
+    variometer.reset( atmosphere.get_negative_pressure_altitude());
   }
   /**
    * @brief update pitot pressure
@@ -204,16 +263,10 @@ public:
       return; // ignore implausible spikes
 
     TAS = atmosphere.get_TAS_from_dynamic_pressure ( pitot_pressure);
-    if( TAS > 5.0f)
-      TAS_averager.respond(TAS);
-    else
-      TAS_averager.settle(0.0f); // avoid underflow on decay
+    TAS_averager.respond(TAS);
 
     IAS = atmosphere.get_IAS_from_dynamic_pressure ( pitot_pressure);
-    if( IAS > 5.0f)
-      IAS_averager.respond(IAS);
-    else
-      IAS_averager.settle(0.0f); // avoid underflow on decay
+    IAS_averager.respond(IAS);
   }
 
   /**
@@ -245,6 +298,12 @@ public:
        */
   void update_GNSS_data( const D_GNSS_coordinates_t &coordinates);
 
+  //! receiver accuracy estimates, call before update_GNSS_data()
+  void update_GNSS_noise( const GNSS_noise_t &noise)
+  {
+    GNSS_noise = noise;
+  }
+
   /**
    * @brief return aggregate flight observer
    */
@@ -255,15 +314,17 @@ public:
 
   void set_attitude( float roll, float pitch, float yaw)
   {
+#if NAV_RUN_AHRS_TYPE
     ahrs.set_from_euler(roll, pitch, yaw);
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
     ahrs_magnetic.set_from_euler(roll, pitch, yaw);
 #endif
   }
 
   void cleanup_after_landing( void)
   {
-    ahrs.write_calibration_into_EEPROM();
+    main_ahrs().write_calibration_into_EEPROM();
   }
 
   const float3vector & get_body_acceleration( void) const
@@ -276,16 +337,43 @@ public:
     return body_gyro;
   }
 
+  const variometer_t & get_variometer( void) const
+  {
+    return variometer;
+  }
+
+  float3vector get_speed_compensator_wind( void) const
+  {
+    return internal_wind_observer.get_speed_compensator_wind();
+  }
+
+  const netto_vario_t & get_netto_vario( void) const
+  {
+    return netto_vario;
+  }
+
+  const pressure_vario_t & get_pressure_vario( void) const
+  {
+    return pressure_vario;
+  }
 
 private:
   float3vector		body_acceleration;
   float3vector		body_gyro;
+#if NAV_RUN_AHRS_TYPE
   AHRS_type		ahrs;
-#if DEVELOPMENT_ADDITIONS
+#endif
+#if NAV_SECOND_AHRS
+#if INS_VEL_2ND_AHRS
+  AHRS_ins_vel_t	ahrs_magnetic;
+#else
   AHRS_type		ahrs_magnetic;
+#endif
 #endif
   atmosphere_t 		atmosphere;
   variometer_t 		variometer;
+  netto_vario_t		netto_vario;	//!< experimental kinematic netto vario
+  pressure_vario_t	pressure_vario;	//!< old-fashioned pure pressure vario, for comparison
   wind_oberserver_t 	internal_wind_observer;
   wind_oberserver_t 	user_wind_observer;
   airborne_detector_t	airborne_detector;
@@ -300,6 +388,7 @@ private:
   float			GNSS_speed; 		//!< absolute speed over ground
   float 		GNSS_track;		//!< true ground track
   float			GNSS_speed_accuracy; 	//!< observing gnss quality for reporting
+  GNSS_noise_t		GNSS_noise;		//!< receiver accuracy estimates, zero if unknown
   float3vector 		GNSS_acceleration;
   float 		GNSS_heading;
   float 		GNSS_negative_altitude;
@@ -309,6 +398,28 @@ private:
   soaring_flight_averager< float, false> vario_integrator;
   pt2<float,float> 	TAS_averager;
   pt2<float,float> 	IAS_averager;
+  float3vector 		instant_wind;
+#if INS_VEL_2ND_AHRS
+  bool			GNSS_velocity_new; //!< fresh GNSS velocity for ahrs_magnetic
+#endif
+  bool			GNSS_new_for_vario; //!< fresh GNSS epoch for the GNSS vario
+
+  // main_ahrs(): attitude, flight state, averagers, magnetometer calibration
+  // and all main outputs; second_ahrs(): the *_magnetic outputs. With
+  // INS_VEL_MAIN_AHRS AHRS_type "ahrs" only runs in development builds, for
+  // comparison and its AHRS_type-specific diagnostics (nav/gyro correction,
+  // D-GNSS heading difference); it does not feed the compass calibrators.
+#if INS_VEL_MAIN_AHRS
+  AHRS_ins_vel_t & main_ahrs (void) { return ahrs_magnetic; }
+#if NAV_RUN_AHRS_TYPE
+  AHRS_type & second_ahrs (void) { return ahrs; }
+#endif
+#else
+  AHRS_type & main_ahrs (void) { return ahrs; }
+#if NAV_SECOND_AHRS
+  decltype(ahrs_magnetic) & second_ahrs (void) { return ahrs_magnetic; }
+#endif
+#endif
 };
 
 #endif /* NAVIGATORT_H_ */

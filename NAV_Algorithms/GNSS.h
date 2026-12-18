@@ -198,6 +198,16 @@ typedef struct
   float relPosHeading;		//!< heading from D-GNSS
 } D_GNSS_coordinates_t;
 
+//! Receiver accuracy estimates (1-sigma), used as Kalman measurement noise.
+//! Kept out of D_GNSS_coordinates_t, whose layout is logged and replayed.
+//! Zero means "not reported".
+typedef struct
+{
+  float hAcc;		//!< horizontal position accuracy / m (NAV-PVT)
+  float vAcc;		//!< vertical position accuracy / m (NAV-PVT)
+  float heading_acc;	//!< D-GNSS heading accuracy / rad
+} GNSS_noise_t;
+
 #if SUPPORT_D_GNSS_ACCURACY
 
 typedef struct
@@ -263,8 +273,15 @@ public:
     coordinates.sat_fix_type = SAT_FIX_NONE;
   }
 
+  //! read under GNSS_data_guard, like the coordinates
+  const GNSS_noise_t & get_noise( void) const
+  {
+    return noise;
+  }
+
 private:
   D_GNSS_coordinates_t &coordinates;
+  GNSS_noise_t noise;
 #if SUPPORT_D_GNSS_ACCURACY
   D_GNSS_accuracy_t &accuracy;
 #endif
