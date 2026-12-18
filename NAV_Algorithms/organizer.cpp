@@ -36,6 +36,7 @@ organizer_t::organizer_t(   D_GNSS_coordinates_t &_coordinates, measurement_data
       accelerometer_gain(),
       QNH_offset(0.0f),
       magnetic_induction_update_counter( MAGNETIC_UPDATE_TIME_TENTH_SECS), // due for renewal
+      system_error_counter(0),
       vector_average_organizer(),
       vector_average_collection(),
       fine_tune_sensor_attitude_in_progress( false),

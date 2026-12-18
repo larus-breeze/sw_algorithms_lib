@@ -268,6 +268,20 @@ private:
           {
     	update_system_state_clear(MAGNETIC_DISTURBANCE_BAD);
           }
+
+        bool GNSS_available = (system_state & GNSS_AVAILABLE) != 0;
+        if( navigator.is_airborne() && navigator.get_system_error_condition( GNSS_available))
+          {
+    	if( system_error_counter < SYSTEM_ERROR_DELAY_TENTH_SECS)
+    	  ++system_error_counter;
+    	else
+    	  update_system_state_set(SYSTEM_ERROR);
+          }
+        else
+          {
+    	system_error_counter = 0;
+    	update_system_state_clear(SYSTEM_ERROR);
+          }
       }
 
   void tune_pressure_gauges( void)
@@ -368,6 +382,7 @@ private:
   float QNH_offset;   		//!< static pressure sensor offset
 
   unsigned magnetic_induction_update_counter; //!< timer for declination+inclination update
+  unsigned system_error_counter; //!< duration of the present in-flight error / 0.1s
   vector_average_organizer_t vector_average_organizer;
   vector_average_collection_t vector_average_collection;
   bool fine_tune_sensor_attitude_in_progress;
