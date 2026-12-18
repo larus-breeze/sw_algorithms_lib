@@ -134,6 +134,20 @@ public:
 	  return on_new_information( my_data);
 	}
 	break;
+      // record types that are no input data for the organizer
+      case FILE_FORMAT_VERSION:
+      case LARUS_DESCRIPTION:
+      case EEPROM_FILE:
+      case EEPROM_FILE_RECORD:
+      case RUNTIME_EVENT_MARKER:
+      case FLIGHT_EVENT:
+      case BASIC_SENSOR_DATA:
+      case GNSS_DATA:
+      case D_GNSS_ACC:
+      case CRASH_LOG_REGISTERS:
+      case RTOS_TRACE_DATA:
+      case SYSTEM_STATE_VECTOR:
+      case FLASH_DUMP_SECTION:
       default:
 	return false;
 	break;

@@ -56,14 +56,14 @@ public:
 	void tune( basetype f_cutoff)
 	{
 		using namespace pt2_prototype;
-		basetype delta = SIN( M_PI * (DESIGN_FREQUENCY - f_cutoff)) / SIN( M_PI * (f_cutoff + DESIGN_FREQUENCY));
-		basetype a0x = A2 * SQR(delta) - A1 + ONE;
-		basetype a1x = -2.0 * delta * A2 + (SQR(delta) + ONE) * A1 - 2.0 * delta;
-		basetype a2x = A2 - delta * A1 + SQR(delta);
+		basetype delta = SIN( (basetype)( M_PI * (DESIGN_FREQUENCY - f_cutoff))) / SIN( (basetype)( M_PI * (f_cutoff + DESIGN_FREQUENCY)));
+		basetype a0x = (basetype)( A2 * SQR(delta) - A1 + ONE);
+		basetype a1x = (basetype)( -2.0 * delta * A2 + (SQR(delta) + ONE) * A1 - 2.0 * delta);
+		basetype a2x = (basetype)( A2 - delta * A1 + SQR(delta));
 
-		basetype b0x = B2 * SQR( delta) - B1 * delta + B0;
-		basetype b1x = - 2.0 * delta * B2 + (SQR(delta) + 1) * B1 - 2.0 * delta * B0;
-		basetype b2x = B2 - delta * B1 + SQR( delta) * B0;
+		basetype b0x = (basetype)( B2 * SQR( delta) - B1 * delta + B0);
+		basetype b1x = (basetype)( - 2.0 * delta * B2 + (SQR(delta) + 1) * B1 - 2.0 * delta * B0);
+		basetype b2x = (basetype)( B2 - delta * B1 + SQR( delta) * B0);
 
 		// normalize denominator a0 = ONE
 		a1 = a1x / a0x;

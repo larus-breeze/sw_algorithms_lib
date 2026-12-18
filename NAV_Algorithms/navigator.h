@@ -160,6 +160,7 @@ public:
       {
 	  return (GNSS_speed_accuracy > MAX_VELOCITY_ERROR_GNSS_F9X);
       }
+      case GNSS_TYPE_NOT_DEFINED:
       default:
 	return false;
     }

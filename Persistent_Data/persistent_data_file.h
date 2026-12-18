@@ -139,7 +139,7 @@ public:
 
       uint32_t *from = (uint32_t *)candidate + 1;
       uint16_t crc = CRC16_blockcheck( (uint16_t *)from,  data_size * sizeof( uint16_t));
-      uint16_t protected_id_and_size = candidate->id + ((candidate->size) << 8);
+      uint16_t protected_id_and_size = (uint16_t)( candidate->id + ((candidate->size) << 8));
       crc = CRC16( protected_id_and_size, crc);
 
       return ( candidate->data == crc) ? candidate : 0;
@@ -182,7 +182,7 @@ public:
     if( data_size_words == EEPROM_file_system_node::DIRECT_8_BIT)
       {
 
-	uint16_t checked_datum = *(uint8_t *)data; 	// take only 8 bits
+	uint8_t checked_datum = *(uint8_t *)data; 	// take only 8 bits
 	temp_node.data = check_and_pack_id_len_and_data( temp_node, checked_datum);
 
 	FLASH_write( (uint32_t *)node, (uint32_t *)&temp_node, 1, synchronized);
@@ -191,7 +191,7 @@ public:
     else // : bunch of 32bit data
       {
 	uint16_t crc = CRC16_blockcheck( (uint16_t *)data,  data_size_words * 2);
-	uint16_t protected_id_and_size = temp_node.id + ((temp_node.size) << 8);
+	uint16_t protected_id_and_size = (uint16_t)( temp_node.id + ((temp_node.size) << 8));
 	temp_node.data = CRC16( protected_id_and_size, crc);
 	FLASH_write( (uint32_t *)node, (uint32_t *)&temp_node, 1, synchronized);
 	FLASH_write( (uint32_t *)(node + 1), (uint32_t *)data, data_size_words, synchronized);
@@ -219,7 +219,7 @@ public:
 
     uint32_t *from = (uint32_t *)candidate + 1;
     uint16_t crc = CRC16_blockcheck( (uint16_t *)from,  data_size * sizeof( uint16_t));
-    uint16_t protected_id_and_size = candidate->id + ((candidate->size) << 8);
+    uint16_t protected_id_and_size = (uint16_t)( candidate->id + ((candidate->size) << 8));
     crc = CRC16( protected_id_and_size, crc);
 
     if( candidate->data != crc)
@@ -249,7 +249,7 @@ public:
     if( not short_node_is_consistent(*my_node))
       return 0;
 
-    target = my_node->data & 0xff;
+    target = (uint8_t)( my_node->data & 0xff);
     return my_node;
   }
 
