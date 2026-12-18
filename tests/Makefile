@@ -25,7 +25,8 @@ TEST_SOURCES := test_regression.cpp $(LIB)/Output_Formatter/ascii_support.cpp \
                 $(LIB)/Persistent_Data/flexible_log_file.cpp $(LIB)/NAV_Algorithms/KalmanVario_UDU.cpp \
                 $(LIB)/Generic_Algorithms/microphone_analysis.cpp
 # INSLIB C sources needed by the tested library parts
-INSLIB_SOURCES := $(LIB)/INSLIB/kalman_udu.c $(LIB)/INSLIB/linalg.c $(LIB)/INSLIB/miniblas.c
+INSLIB_SOURCES := $(LIB)/INSLIB/kalman_udu.c $(LIB)/INSLIB/linalg.c $(LIB)/INSLIB/miniblas.c \
+                  $(LIB)/INSLIB/magnetic_model.c
 
 # language standards and flags as in sw_sensor's release builds (see its README, "Release toolchain")
 CXXSTD   := -std=gnu++14 -fno-exceptions -fno-rtti
