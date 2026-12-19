@@ -29,13 +29,18 @@
  *
  * The air density is - dp/dh / g = - ( b1 + 2 b2 x) / 1000 / g, linear in altitude.
  * No airspeed gate is needed, all airborne samples are used.
- * During the first minutes a second filter without the drift term bridges the time until
- * the main filter is confident. In a monotonic climb (tow, wave) drift and altitude cannot be separated:
+ * During the first minutes a second, simpler filter bridges the time until the main filter is confident:
+ *
+ *   p - P0 = a0 + k ( P_ISA(h) - P_ISA(H0)) + c q + d w,   rho = k rho_ISA(h)
+ *
+ * (standard atmosphere pressure profile scaled by a density correction factor k, no drift term).
+ * Its single shape parameter is robust over the short altitude range of the first climb.
+ * In a monotonic climb (tow, wave) drift and altitude cannot be separated:
  * the main filter is used only after the altitude has changed its direction once (100 m hysteresis).
  *
  * Float32, U-D factorized covariance (Bierman update), as KalmanVario_UDU.
- * Validation against whole-flight reference fits, 61 flights (Python replay): rms density error 0.55 %
- * (altitude windows: 0.73 %), bias 0.14 % (0.26 %).
+ * Validation against whole-flight reference fits, 61 flights (Python replay): rms density error 0.52 %
+ * (altitude windows: 0.73 %), bias 0.15 % (0.26 %), first 30 min 0.83 % (1.34 %).
  **************************************************************************/
 
 #ifndef AIR_DENSITY_RLS_H_
@@ -75,9 +80,9 @@ public:
     time_h = ZERO;
     min_altitude = max_altitude = ZERO;
     H0 = P0 = ZERO;
-    result_slope = result_curvature = ZERO;
-    main_filter.initialize( ZERO, true);
-    bridge_filter.initialize( ZERO, false);
+    result_offset = result_slope = ZERO;
+    main_filter.initialize( ZERO, false);
+    bridge_filter.initialize( ZERO, true);
   }
 
   /*! call at 10 Hz when airborne with a valid GNSS + INS altitude
@@ -106,8 +111,8 @@ public:
 	P0 = p;
 	min_altitude = max_altitude = h;
 	extreme_altitude = h;
-	main_filter.initialize( h, true);
-	bridge_filter.initialize( h, false);
+	main_filter.initialize( h, false);
+	bridge_filter.initialize( h, true);
 	started = true;
       }
 
@@ -128,12 +133,14 @@ public:
       max_altitude = h;
 
     float x = ( h - H0) * 0.001f;
-    float phi[N] = { ONE, time_h, x, x * x, q * 0.001f, w};
     float y = p - P0;
-
+    float phi[N] = { ONE, time_h, x, x * x, q * 0.001f, w};
     main_filter.update( phi, y);
     if( not main_confident)
-      bridge_filter.update( phi, y);
+      {
+	float phi_isa[N] = { ONE, ZERO, ( std_pressure_shape( h) - std_pressure_shape( H0)) * 0.001f, ZERO, q * 0.001f, w};
+	bridge_filter.update( phi_isa, y);
+      }
 
     if( max_altitude - min_altitude < AIR_DENSITY_RLS_MIN_RANGE)
       return false;
@@ -141,12 +148,18 @@ public:
     if( altitude_reversed && ( main_filter.relative_density_sigma( x) < AIR_DENSITY_RLS_MAX_SIGMA))
       {
 	main_confident = true;
-	publish( main_filter);
+	result_slope = - 2.0f * main_filter.theta[CURVATURE] * 1e-6f * RECIP_GRAVITY;
+	result_offset = - main_filter.theta[SLOPE] * 0.001f * RECIP_GRAVITY - result_slope * H0;
+	result_available = true;
 	return true;
       }
     if( ( not main_confident) && ( bridge_filter.relative_density_sigma( x) < AIR_DENSITY_RLS_MAX_SIGMA))
       {
-	publish( bridge_filter);
+	// rho = k rho_ISA(h): tangent at the present altitude
+	float k = bridge_filter.theta[SLOPE] * 0.001f;
+	result_slope = k * std_density_derivative( h);
+	result_offset = k * std_density( h) - result_slope * h;
+	result_available = true;
 	return true;
       }
     return false;
@@ -156,15 +169,15 @@ public:
   {
     return result_available;
   }
-  //! density model rho = offset + slope * altitude
+  //! density model rho = offset + slope * altitude, kg/m^3
   float get_density_offset( void) const
   {
-    return - ( result_slope - 2.0f * result_curvature * H0 * 0.001f) * 0.001f * RECIP_GRAVITY;
+    return result_offset;
   }
   //! kg/m^3 per m
   float get_density_slope( void) const
   {
-    return - 2.0f * result_curvature * 1e-6f * RECIP_GRAVITY;
+    return result_slope;
   }
   //! altitude range covered by the fit
   float get_min_altitude( void) const
@@ -186,7 +199,8 @@ private:
   class filter_t
   {
   public:
-    void initialize( float altitude, bool with_drift)
+    //! isa_shape: bridge filter, regressor SLOPE = ISA pressure profile, theta[SLOPE] = 1000 k
+    void initialize( float altitude, bool isa_shape_model)
     {
       for( unsigned i = 0; i < N; ++i)
 	{
@@ -196,27 +210,22 @@ private:
 	}
       // weak priors: Pa, Pa/h, Pa/km, Pa/km^2, Pa/kPa, Pa/(m/s)
       D[OFFSET] = 1e6f;
-      D[DRIFT] = with_drift ? 1e6f : ZERO;
-      D[SLOPE] = 1e8f;
-      D[CURVATURE] = 1e8f;
+      D[DRIFT] = isa_shape_model ? ZERO : 1e6f;
+      D[SLOPE] = isa_shape_model ? 1e4f : 1e8f;	// k = 1 +- 0.1
+      D[CURVATURE] = isa_shape_model ? ZERO : 1e8f;
       D[DYNAMIC_PRESSURE] = 1e4f;
       D[CLIMB_RATE] = 1e4f;
       for( unsigned i = 0; i < N; ++i)
 	D_max[i] = D[i];
       // start with the standard atmosphere density
-      theta[SLOPE] = - ( 3.547494e-9f * altitude * altitude - 1.15412739613e-4f * altitude + 1.224096628212817f) * GRAVITY * 1000.0f;
+      theta[SLOPE] = isa_shape_model ? 1000.0f : - std_density( altitude) * GRAVITY * 1000.0f;
       residual_variance = 100.0f;
-      drift = with_drift;
+      isa_shape = isa_shape_model;
     }
 
-    void update( const float phi_in[N], float y)
+    //! unused regressors (zero prior) must be passed as zero
+    void update( const float phi[N], float y)
     {
-      float phi[N];
-      for( unsigned i = 0; i < N; ++i)
-	phi[i] = phi_in[i];
-      if( not drift)
-	phi[DRIFT] = ZERO;
-
       // forgetting, limited to the prior uncertainty (no wind-up in unexcited directions)
       for( unsigned i = 0; i < N; ++i)
 	{
@@ -264,6 +273,15 @@ private:
     //! standard deviation of the density at x relative to the density
     float relative_density_sigma( float x) const
     {
+      if( isa_shape) // density = theta[SLOPE] / 1000 * rho_ISA
+	{
+	  float variance = ZERO;
+	  for( unsigned j = SLOPE; j < N; ++j)
+	    variance += D[j] * U[SLOPE][j] * U[SLOPE][j];
+	  if( theta[SLOPE] <= ZERO)
+	    return 1e3f;
+	  return SQRT( variance * residual_variance) / theta[SLOPE];
+	}
       // g = d(dp/dx) / d theta = ( 0, 0, 1, 2x, 0, 0), variance = sum D_i ( U^T g)_i^2
       float variance = ZERO;
       for( unsigned j = 0; j < N; ++j)
@@ -295,8 +313,23 @@ private:
     float D_max[N];
     float theta[N];
     float residual_variance;
-    bool drift;
+    bool isa_shape;
   };
+
+  //! standard atmosphere density / kg/m^3 (as atmosphere_t)
+  static float std_density( float h)
+  {
+    return ( 3.547494e-9f * h - 1.15412739613e-4f) * h + 1.224096628212817f;
+  }
+  static float std_density_derivative( float h)
+  {
+    return 2.0f * 3.547494e-9f * h - 1.15412739613e-4f;
+  }
+  //! standard atmosphere pressure profile up to a constant: - g * integral of std_density
+  static float std_pressure_shape( float h)
+  {
+    return - GRAVITY * ( ( 3.547494e-9f / 3.0f * h - 1.15412739613e-4f * 0.5f) * h + 1.224096628212817f) * h;
+  }
 
   //! first altitude change of the hysteresis sets the direction, the next one against it is the reversal
   void detect_altitude_reversal( float h)
@@ -320,13 +353,6 @@ private:
       altitude_reversed = true;
   }
 
-  void publish( const filter_t &filter)
-  {
-    result_slope = filter.theta[SLOPE];
-    result_curvature = filter.theta[CURVATURE];
-    result_available = true;
-  }
-
   filter_t main_filter;
   filter_t bridge_filter;
   bool started;
@@ -340,7 +366,7 @@ private:
   float time_h;		//!< hours since the last time reference update
   float min_altitude, max_altitude;
   float H0, P0;		//!< altitude and pressure references
-  float result_slope, result_curvature; //!< published b1, b2
+  float result_offset, result_slope; //!< published density model, kg/m^3 and kg/m^3 per m
 };
 
 #endif /* AIR_DENSITY_RLS_H_ */

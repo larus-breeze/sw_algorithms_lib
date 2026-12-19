@@ -460,7 +460,7 @@ static void test_static_pressure_error( void)
 // density linear in altitude, static error 0.04 q, lag 0.2 s, 3 Pa noise,
 // pressure drift linear (exactly representable) or with a 30 Pa / 3 h sine (curved drift)
 static void simulate_air_density_rls( float drift_sine, float &first_result_s, float &max_error_after_10_min,
-				      float &rms_after_30_min, float &c_learned)
+				      float &rms_after_30_min, float &c_learned, float &max_error_first_10_min)
 {
   const float rho0 = 1.20f, k = 9.0e-5f;	// rho = rho0 ( 1 - k h)
   const float c = 0.04f, lag = 0.2f;
@@ -474,6 +474,7 @@ static void simulate_air_density_rls( float drift_sine, float &first_result_s, f
   float top = 1000.0f, bottom = 0.0f;
   first_result_s = -1.0f;
   max_error_after_10_min = 0.0f;
+  max_error_first_10_min = 0.0f;
   for( unsigned i = 0; i < 4 * 36000; ++i)
     {
       float t = 0.1f * (float)i;
@@ -517,6 +518,8 @@ static void simulate_air_density_rls( float drift_sine, float &first_result_s, f
 	  float error = rho / ( rho0 * ( 1.0f - k * h)) - 1.0f;
 	  if( t > 600.0f && fabsf( error) > max_error_after_10_min)
 	    max_error_after_10_min = fabsf( error);
+	  if( t <= 600.0f && fabsf( error) > max_error_first_10_min)
+	    max_error_first_10_min = fabsf( error);
 	  if( t > 1800.0f)
 	    {
 	      sum2 += error * error;
@@ -530,14 +533,15 @@ static void simulate_air_density_rls( float drift_sine, float &first_result_s, f
 
 static void test_air_density_rls( void)
 {
-  float first, max_error, rms, c;
-  simulate_air_density_rls( 0.0f, first, max_error, rms, c);
-  printf( "air density RLS, linear drift: first result after %.0f s, max error after 10 min %.3f %%, rms after 30 min %.3f %%, c %.4f (0.04)\n",
-	  (double)first, (double)( max_error * 100.0f), (double)( rms * 100.0f), (double)c);
+  float first, max_error, rms, c, max_error_start;
+  simulate_air_density_rls( 0.0f, first, max_error, rms, c, max_error_start);
+  printf( "air density RLS, linear drift: first result after %.0f s, max error until 10 min %.2f %% (rho/ISA 0.97..0.99), after 10 min %.3f %%, rms after 30 min %.3f %%, c %.4f (0.04)\n",
+	  (double)first, (double)( max_error_start * 100.0f), (double)( max_error * 100.0f), (double)( rms * 100.0f), (double)c);
   check( first > 0.0f && first < 300.0f, "air density RLS: result during the tow");
+  check( max_error_start < 0.02f, "air density RLS: start-up filter (ISA shape) within 2 %");
   check( max_error < 0.001f && rms < 0.0002f, "air density RLS: exact model recovered (float32)");
   check( fabsf( c - 0.04f) < 0.001f, "air density RLS: static error coefficient");
-  simulate_air_density_rls( 30.0f, first, max_error, rms, c);
+  simulate_air_density_rls( 30.0f, first, max_error, rms, c, max_error_start);
   printf( "air density RLS, curved drift: max error after 10 min %.3f %%, rms after 30 min %.3f %%, c %.4f (0.04)\n",
 	  (double)( max_error * 100.0f), (double)( rms * 100.0f), (double)c);
   check( max_error < 0.01f && rms < 0.005f, "air density RLS: curved pressure drift");
