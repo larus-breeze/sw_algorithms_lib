@@ -40,6 +40,19 @@
 #include "AHRS_ins_vel.h"
 #include "netto_vario.h"
 #include "pressure_vario.h"
+#include "static_pressure_error.h"
+#include "abstract_EEPROM_storage.h"
+
+//! use of the learned static pressure error (the learning runs always):
+//! 0 = none, 1 = static pressure corrected by c * q and lag compensated in the pressure vario,
+//! 2 = lag compensation only, 3 = static pressure correction only
+#ifndef STATIC_PRESSURE_ERROR_COMPENSATION
+#define STATIC_PRESSURE_ERROR_COMPENSATION 0
+#endif
+#define STATIC_ERROR_APPLY_COEFFICIENT ( STATIC_PRESSURE_ERROR_COMPENSATION == 1 || STATIC_PRESSURE_ERROR_COMPENSATION == 3)
+//! altitude for the density model: GNSS+INS fused altitude, during GNSS dropouts pressure altitude + last offset
+#define DENSITY_ALTITUDE_OFFSET_IIR	0.01f // @ 10 Hz: time constant 10 s
+#define STATIC_ERROR_APPLY_LAG ( STATIC_PRESSURE_ERROR_COMPENSATION == 1 || STATIC_PRESSURE_ERROR_COMPENSATION == 2)
 
 //! navigator runs a second AHRS "ahrs_magnetic": AHRS_type for development,
 //! or AHRS_ins_vel_t (which with INS_VEL_MAIN_AHRS is the main AHRS)
@@ -82,6 +95,7 @@ public:
 	 airborne_detector(),
 	 air_pressure_resampler_100Hz_10Hz(0.025f), // = 2.5 Hz @ 100Hz
 	 pitot_pressure(0.0f),
+	 raw_static_pressure(0.0f),
 	 TAS( 0.0f),
 	 IAS( 0.0f),
 	 old_GNSS_timestamp_ms(0),
@@ -102,6 +116,8 @@ public:
 	 , GNSS_velocity_new( false)
 #endif
 	 , GNSS_new_for_vario( false)
+	 , density_altitude_offset( ZERO)
+	 , density_altitude_offset_valid( false)
   {
 #if INS_VEL_MAIN_AHRS
     // only the main AHRS may feed the shared compass calibrators
@@ -242,8 +258,24 @@ public:
    */
   void update_pressure( float pressure)
   {
+    raw_static_pressure = pressure;
+#if STATIC_ERROR_APPLY_COEFFICIENT
+    // pitot_pressure is 10 ms old here: negligible
+    pressure -= static_pressure_error.get_coefficient() * pitot_pressure;
+#endif
     atmosphere.set_pressure(pressure);
     air_pressure_resampler_100Hz_10Hz.respond(pressure);
+  }
+
+  //! learned static pressure error from the EEPROM
+  void set_static_pressure_error( float coefficient, float lag, bool valid)
+  {
+    static_pressure_error.set_stored( coefficient, lag, valid);
+  }
+
+  const static_pressure_error_t & get_static_pressure_error( void) const
+  {
+    return static_pressure_error;
   }
 
   //! the GNSS vario initializes its altitude itself at the first GNSS fix
@@ -326,6 +358,10 @@ public:
   void cleanup_after_landing( void)
   {
     main_ahrs().write_calibration_into_EEPROM();
+
+    float static_error[2];
+    if( static_pressure_error.merge_after_landing( static_error[0], static_error[1]))
+      permanent_data_file.store_data( STATIC_PRESSURE_ERROR, 2, static_error);
   }
 
   const float3vector & get_body_acceleration( void) const
@@ -381,6 +417,8 @@ private:
 
   pt2<float,float> 	air_pressure_resampler_100Hz_10Hz;
   float 		pitot_pressure;
+  float 		raw_static_pressure;	//!< before the static error correction
+  static_pressure_error_t static_pressure_error;
   float 		TAS;
   float 		IAS;
 
@@ -404,6 +442,8 @@ private:
   bool			GNSS_velocity_new; //!< fresh GNSS velocity for ahrs_magnetic
 #endif
   bool			GNSS_new_for_vario; //!< fresh GNSS epoch for the GNSS vario
+  float			density_altitude_offset; //!< GNSS+INS altitude - pressure altitude, bridges GNSS dropouts
+  bool			density_altitude_offset_valid;
 
   // main_ahrs(): attitude, flight state, averagers, magnetometer calibration
   // and all main outputs; second_ahrs(): the *_magnetic outputs. With

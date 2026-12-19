@@ -18,6 +18,9 @@
 #include "CRC32.h"
 #include "KalmanVario_UDU.h"
 #include "microphone_analysis.h"
+#include "KalmanVario.h"
+#include "static_pressure_error.h"
+#include "air_density_rls.h"
 
 // ---- environment stubs --------------------------------------------------
 EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> permanent_data_file;
@@ -222,9 +225,11 @@ struct vertical_channel_simulation
   unsigned sample;
   uint32_t noise_state;
   float noise_amplitude;
+  float GNSS_altitude_error; // added to the reported (negative) altitude
 
   vertical_channel_simulation( float climb_rate)
-    : h( -1000.0f), v( -climb_rate), a( 0.0f), sample( 0), noise_state( 12345u), noise_amplitude( 0.0f)
+    : h( -1000.0f), v( -climb_rate), a( 0.0f), sample( 0), noise_state( 12345u), noise_amplitude( 0.0f),
+      GNSS_altitude_error( 0.0f)
   {
     filter.set_GNSS_delay_ms( DELAY * 10);
     for( unsigned i = 0; i <= DELAY; ++i)
@@ -245,7 +250,7 @@ struct vertical_channel_simulation
     // measured + g = acceleration - correction, true correction -0.1 m/s^2
     float measured = a + 0.1f - GRAVITY + noise_amplitude * noise();
     bool GNSS_new = fix && ( sample % 10 == 0);
-    filter.update( measured, GNSS_new, fix, past_h[DELAY], past_v[DELAY], 0.1f);
+    filter.update( measured, GNSS_new, fix, past_h[DELAY] + GNSS_altitude_error, past_v[DELAY], 0.1f);
     ++sample;
   }
   void run( float seconds, bool fix = true)
@@ -309,6 +314,237 @@ static void test_vertical_channel( void)
     check( sim.filter.is_valid() && fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - sim.v) < 0.05f,
 	   "UDU vario: restart after the outage");
   }
+  {
+    // bad first fix: altitude 700 m wrong (as D-KCOM 260804: 0 m reported at 692 m), then correct
+    vertical_channel_simulation sim( 1.0f);
+    sim.GNSS_altitude_error = 700.0f;
+    sim.run( 0.11f);
+    sim.GNSS_altitude_error = 0.0f;
+    sim.run( 2.0f);
+    float error_after_2s = fabsf( sim.filter.get_x( KalmanVario_UDU_t::NEGATIVE_ALTITUDE) - sim.h);
+    sim.run( 3.0f);
+    float error_after_5s = fabsf( sim.filter.get_x( KalmanVario_UDU_t::NEGATIVE_ALTITUDE) - sim.h);
+    printf( "UDU vario bad first fix: altitude error after 2 s %.1f m, after 5 s %.2f m\n",
+	    (double)error_after_2s, (double)error_after_5s);
+    check( error_after_5s < 1.0f, "UDU vario: realigned after a bad first fix");
+    check( fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - sim.v) < 0.1f,
+	   "UDU vario: velocity unaffected by the realignment");
+  }
+  {
+    // a short GNSS altitude spike (0.5 s, 50 m) must not realign the altitude
+    vertical_channel_simulation sim( 1.0f);
+    sim.run( 60.0f);
+    sim.GNSS_altitude_error = -50.0f;
+    sim.run( 0.5f);
+    sim.GNSS_altitude_error = 0.0f;
+    float max_error = 0.0f;
+    for( unsigned i = 0; i < 500; ++i)
+      {
+	sim.step();
+	float error = fabsf( sim.filter.get_x( KalmanVario_UDU_t::NEGATIVE_ALTITUDE) - sim.h);
+	if( error > max_error)
+	  max_error = error;
+      }
+    printf( "UDU vario GNSS spike 50 m / 0.5 s: max altitude error afterwards %.2f m\n", (double)max_error);
+    check( max_error < 5.0f, "UDU vario: short GNSS altitude spike rejected");
+  }
+}
+
+
+// ---- static pressure error learning and pneumatic lag compensation -------
+//! synthetic flight: thermal-like altitude and independent speed changes,
+//! p = p0 - rho g h( t - lag) + c q + noise
+struct static_error_simulation
+{
+  float t;
+  uint32_t random_state;
+  static_error_simulation( void) : t( 0.0f), random_state( 12345u) {}
+  float noise( void) // uniform -1 .. 1
+  {
+    random_state = random_state * 1664525u + 1013904223u;
+    return (float)( random_state >> 8) / 8388608.0f - 1.0f;
+  }
+  static float altitude( float time)
+  {
+    return 1500.0f + 120.0f * sinf( 2.0f * M_PI_F * time / 150.0f);
+  }
+  void run( static_pressure_error_t &learner, float minutes, float c, float lag,
+	    float q_amplitude = 300.0f, float usable_period = 0.0f)
+  {
+    for( unsigned i = 0; i < (unsigned)( minutes * 6000.0f); ++i)
+      {
+	t += 0.01f;
+	float h = altitude( t);
+	float w = 120.0f * 2.0f * M_PI_F / 150.0f * cosf( 2.0f * M_PI_F * t / 150.0f);
+	float q = 900.0f + q_amplitude * sinf( 2.0f * M_PI_F * t / 41.0f);
+	float p = 90000.0f - 1.0f * 9.81f * altitude( t - lag) + c * q + 2.0f * noise();
+	bool usable = usable_period <= 0.0f || fmodf( t, usable_period) > 1.0f;
+	learner.update( p, q, h, w, usable);
+      }
+  }
+};
+
+static void test_static_pressure_error( void)
+{
+  {
+    static_pressure_error_t learner;
+    learner.set_stored( 0.0f, 0.0f, false);
+    static_error_simulation sim;
+    sim.run( learner, 40.0f, 0.03f, 0.25f);
+    float c = 0.0f, lag = 0.0f;
+    bool ok = learner.get_flight_result( c, lag);
+    printf( "static error learning: %u blocks, c %.4f (0.03), lag %.3f s (0.25), active c %.4f lag %.3f s\n",
+	    learner.get_block_count(), (double)c, (double)lag,
+	    (double)learner.get_coefficient(), (double)learner.get_lag());
+    check( ok && learner.get_block_count() >= 13, "static error: blocks qualify");
+    check( fabsf( c - 0.03f) < 0.002f, "static error: coefficient learned");
+    check( fabsf( lag - 0.25f) < 0.02f, "static error: lag learned");
+    check( fabsf( learner.get_coefficient() - 0.03f) < 0.003f && fabsf( learner.get_lag() - 0.25f) < 0.03f,
+	   "static error: active values follow the flight result");
+
+    float stored_c, stored_lag;
+    check( learner.merge_after_landing( stored_c, stored_lag) && fabsf( stored_c - c) < 1e-6f,
+	   "static error: first flight result stored");
+    sim.run( learner, 40.0f, -0.01f, 0.15f);
+    check( learner.merge_after_landing( stored_c, stored_lag)
+	   && fabsf( stored_c - 0.01f) < 0.002f && fabsf( stored_lag - 0.2f) < 0.02f,
+	   "static error: flights averaged in the stored value");
+  }
+  {
+    static_pressure_error_t learner;
+    learner.set_stored( -0.05f, 0.3f, true);
+    check( learner.get_coefficient() == -0.05f && learner.get_lag() == 0.3f, "static error: stored values active at once");
+    static_error_simulation sim;
+    sim.run( learner, 12.0f, 0.0f, 0.0f, 20.0f); // too little speed variation
+    sim.run( learner, 12.0f, 0.0f, 0.0f, 300.0f, 120.0f); // interrupted every 2 min
+    float c, lag;
+    check( learner.get_block_count() == 0 && ! learner.get_flight_result( c, lag)
+	   && learner.get_coefficient() == -0.05f, "static error: unsuitable data ignored");
+    check( ! learner.merge_after_landing( c, lag), "static error: nothing stored without a flight result");
+    learner.set_stored( NAN, 0.3f, true);
+    check( learner.get_coefficient() == 0.0f && learner.get_lag() == 0.0f, "static error: implausible stored values rejected");
+  }
+  {
+    // pressure vario: altitude measurement 0.3 s late, oscillating climb (thermal) +- 6.3 m/s
+    float rms[2];
+    for( unsigned compensated = 0; compensated < 2; ++compensated)
+      {
+	KalmanVario_t filter( -1000.0f, 0.0f, 0.0f, - GRAVITY);
+	if( compensated)
+	  filter.set_delay( 0.3f);
+	float sum = 0.0f;
+	unsigned n = 0;
+	const float omega = 2.0f * M_PI_F / 30.0f;
+	for( unsigned i = 0; i < 18000; ++i)
+	  {
+	    float t = 0.01f * (float)i;
+	    float h_late = 1000.0f + 30.0f * sinf( omega * ( t - 0.3f));
+	    float a_up = - 30.0f * omega * omega * sinf( omega * t);
+	    float v_down = filter.update( - h_late, - a_up - GRAVITY);
+	    float error = v_down + 30.0f * omega * cosf( omega * t);
+	    if( i >= 12000)
+	      {
+		sum += error * error;
+		++n;
+	      }
+	  }
+	rms[compensated] = sqrtf( sum / (float)n);
+      }
+    printf( "pressure vario with 0.3 s lag: velocity error rms %.3f m/s, compensated %.3f m/s\n",
+	    (double)rms[0], (double)rms[1]);
+    check( rms[1] < 0.05f && rms[1] < 0.2f * rms[0], "pressure vario: lag compensated");
+  }
+}
+
+// air density from the online whole-flight pressure fit: synthetic 4 h flight,
+// density linear in altitude, static error 0.04 q, lag 0.2 s, 3 Pa noise,
+// pressure drift linear (exactly representable) or with a 30 Pa / 3 h sine (curved drift)
+static void simulate_air_density_rls( float drift_sine, float &first_result_s, float &max_error_after_10_min,
+				      float &rms_after_30_min, float &c_learned, float &max_error_first_10_min)
+{
+  const float rho0 = 1.20f, k = 9.0e-5f;	// rho = rho0 ( 1 - k h)
+  const float c = 0.04f, lag = 0.2f;
+  air_density_rls_t rls;
+  uint32_t random = 4711;
+  float h = 400.0f, v = 30.0f;
+  float h_history[8] = { 400.0f, 400.0f, 400.0f, 400.0f, 400.0f, 400.0f, 400.0f, 400.0f};
+  float sum2 = 0.0f;
+  unsigned n = 0;
+  bool climbing = true;
+  float top = 1000.0f, bottom = 0.0f;
+  first_result_s = -1.0f;
+  max_error_after_10_min = 0.0f;
+  max_error_first_10_min = 0.0f;
+  for( unsigned i = 0; i < 4 * 36000; ++i)
+    {
+      float t = 0.1f * (float)i;
+      // tow to 1000 m, then thermals of 400..600 m and glides of 300 m in a slowly moving band
+      float w;
+      if( climbing)
+	{
+	  w = ( t < 300.0f) ? 2.5f : 2.0f;
+	  v = ( t < 300.0f) ? 33.0f : 25.0f;
+	  if( h > top)
+	    {
+	      climbing = false;
+	      bottom = top - 300.0f;
+	    }
+	}
+      else
+	{
+	  w = -1.2f;
+	  v = 38.0f + 6.0f * sinf( t * 0.05f);
+	  if( h < bottom)
+	    {
+	      climbing = true;
+	      top = bottom + 400.0f + 200.0f * sinf( t * 0.0005f);
+	    }
+	}
+      h += 0.1f * w;
+      for( unsigned j = 7; j > 0; --j)
+	h_history[j] = h_history[j - 1];
+      h_history[0] = h;
+      float h_late = h_history[(unsigned)( lag * 10.0f + 0.5f)];
+      float q = 0.5f * rho0 * ( 1.0f - k * h) * v * v;
+      random = random * 1664525u + 1013904223u;
+      float noise = ((float)( random >> 8) / 16777216.0f - 0.5f) * 2.0f * 1.732f * 3.0f; // 3 Pa rms
+      float p = 101000.0f + 60.0f * t / 3600.0f + drift_sine * sinf( t * 2.0f * M_PI_F / 10800.0f)
+		- GRAVITY * rho0 * ( h_late - 0.5f * k * h_late * h_late) + c * q + noise;
+      if( rls.update( p, h, q, w) && first_result_s < 0.0f)
+	first_result_s = t;
+      if( rls.is_available())
+	{
+	  float rho = rls.get_density_offset() + rls.get_density_slope() * h;
+	  float error = rho / ( rho0 * ( 1.0f - k * h)) - 1.0f;
+	  if( t > 600.0f && fabsf( error) > max_error_after_10_min)
+	    max_error_after_10_min = fabsf( error);
+	  if( t <= 600.0f && fabsf( error) > max_error_first_10_min)
+	    max_error_first_10_min = fabsf( error);
+	  if( t > 1800.0f)
+	    {
+	      sum2 += error * error;
+	      ++n;
+	    }
+	}
+    }
+  rms_after_30_min = sqrtf( sum2 / (float)n);
+  c_learned = rls.get_static_error_coefficient();
+}
+
+static void test_air_density_rls( void)
+{
+  float first, max_error, rms, c, max_error_start;
+  simulate_air_density_rls( 0.0f, first, max_error, rms, c, max_error_start);
+  printf( "air density RLS, linear drift: first result after %.0f s, max error until 10 min %.2f %% (rho/ISA 0.97..0.99), after 10 min %.3f %%, rms after 30 min %.3f %%, c %.4f (0.04)\n",
+	  (double)first, (double)( max_error_start * 100.0f), (double)( max_error * 100.0f), (double)( rms * 100.0f), (double)c);
+  check( first > 0.0f && first < 300.0f, "air density RLS: result during the tow");
+  check( max_error_start < 0.02f, "air density RLS: start-up filter (ISA shape) within 2 %");
+  check( max_error < 0.001f && rms < 0.0002f, "air density RLS: exact model recovered (float32)");
+  check( fabsf( c - 0.04f) < 0.001f, "air density RLS: static error coefficient");
+  simulate_air_density_rls( 30.0f, first, max_error, rms, c, max_error_start);
+  printf( "air density RLS, curved drift: max error after 10 min %.3f %%, rms after 30 min %.3f %%, c %.4f (0.04)\n",
+	  (double)( max_error * 100.0f), (double)( rms * 100.0f), (double)c);
+  check( max_error < 0.01f && rms < 0.005f, "air density RLS: curved pressure drift");
 }
 
 // feed a sine (amplitude relative to full scale) plus tiny noise for 3 s
@@ -394,6 +630,8 @@ int main( void)
   test_ascii_formatting();
   test_vertical_channel();
   test_microphone_analysis();
+  test_static_pressure_error();
+  test_air_density_rls();
 
   printf( "%u checks, %u failed\n", checks, failures);
   return failures == 0 ? 0 : 1;

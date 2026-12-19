@@ -122,6 +122,17 @@ void navigator_t::update_at_100Hz (
       );
   GNSS_new_for_vario = false;
 
+  // learn the static pressure error against the GNSS + INS vertical channel (raw pressure, not corrected)
+  static_pressure_error.update(
+      raw_static_pressure,
+      pitot_pressure,
+      variometer.get_filtered_GNSS_altitude(),
+      variometer.get_vario_uncompensated_GNSS(),
+      airborne_detector.is_airborne() && ( GNSS_fix_type != 0) && variometer.is_GNSS_vario_valid());
+#if STATIC_ERROR_APPLY_LAG
+  variometer.set_pressure_lag( static_pressure_error.get_lag());
+#endif
+
   pressure_vario.update ( - atmosphere.get_negative_pressure_altitude(), TAS);
 
 #if BLIND_2ND_AHRS
@@ -206,7 +217,25 @@ void navigator_t::update_GNSS_data (const D_GNSS_coordinates_t &coordinates)
 // to be called at 10 Hz
 bool navigator_t::update_at_10Hz ()
 {
-  atmosphere.update_density( -GNSS_negative_altitude, GNSS_fix_type > 0);
+  // density model altitude: the GNSS+INS fused altitude (as used by the density metering),
+  // bridged by the pressure altitude + last offset during GNSS dropouts:
+  // no switching to the pressure-based fallback density -> no density / TAS steps
+  float pressure_altitude = - atmosphere.get_negative_pressure_altitude();
+  if( ( GNSS_fix_type > 0) && variometer.is_GNSS_vario_valid())
+    {
+      float fused_altitude = variometer.get_filtered_GNSS_altitude();
+      float offset = fused_altitude - pressure_altitude;
+      if( density_altitude_offset_valid)
+	density_altitude_offset += ( offset - density_altitude_offset) * DENSITY_ALTITUDE_OFFSET_IIR;
+      else
+	density_altitude_offset = offset;
+      density_altitude_offset_valid = true;
+      atmosphere.update_density( fused_altitude, true);
+    }
+  else if( density_altitude_offset_valid)
+    atmosphere.update_density( pressure_altitude + density_altitude_offset, true);
+  else
+    atmosphere.update_density( ZERO, false);
 
   vario_integrator.update (variometer.get_active_vario(), // here because of the update rate 10Hz
 			   main_ahrs().get_euler ().yaw,
@@ -237,7 +266,9 @@ bool navigator_t::update_at_10Hz ()
 	atmosphere.air_density_metering(
 	    air_pressure_resampler_100Hz_10Hz.get_output(),
 	    variometer.get_filtered_GNSS_altitude(),
-	    IAS);
+	    IAS,
+	    pitot_pressure,
+	    variometer.get_vario_uncompensated_GNSS());
     }
 
   return landing_detected_here;
