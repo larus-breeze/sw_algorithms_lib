@@ -43,11 +43,14 @@
 #include "static_pressure_error.h"
 #include "abstract_EEPROM_storage.h"
 
-//! correct the static pressure by the learned error c * q and compensate its lag in the pressure vario.
-//! The learning runs always.
+//! use of the learned static pressure error (the learning runs always):
+//! 0 = none, 1 = static pressure corrected by c * q and lag compensated in the pressure vario,
+//! 2 = lag compensation only, 3 = static pressure correction only
 #ifndef STATIC_PRESSURE_ERROR_COMPENSATION
-#define STATIC_PRESSURE_ERROR_COMPENSATION 1
+#define STATIC_PRESSURE_ERROR_COMPENSATION 0
 #endif
+#define STATIC_ERROR_APPLY_COEFFICIENT ( STATIC_PRESSURE_ERROR_COMPENSATION == 1 || STATIC_PRESSURE_ERROR_COMPENSATION == 3)
+#define STATIC_ERROR_APPLY_LAG ( STATIC_PRESSURE_ERROR_COMPENSATION == 1 || STATIC_PRESSURE_ERROR_COMPENSATION == 2)
 
 //! navigator runs a second AHRS "ahrs_magnetic": AHRS_type for development,
 //! or AHRS_ins_vel_t (which with INS_VEL_MAIN_AHRS is the main AHRS)
@@ -252,7 +255,7 @@ public:
   void update_pressure( float pressure)
   {
     raw_static_pressure = pressure;
-#if STATIC_PRESSURE_ERROR_COMPENSATION
+#if STATIC_ERROR_APPLY_COEFFICIENT
     // pitot_pressure is 10 ms old here: negligible
     pressure -= static_pressure_error.get_coefficient() * pitot_pressure;
 #endif

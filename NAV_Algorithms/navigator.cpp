@@ -129,7 +129,7 @@ void navigator_t::update_at_100Hz (
       variometer.get_filtered_GNSS_altitude(),
       variometer.get_vario_uncompensated_GNSS(),
       airborne_detector.is_airborne() && ( GNSS_fix_type != 0) && variometer.is_GNSS_vario_valid());
-#if STATIC_PRESSURE_ERROR_COMPENSATION
+#if STATIC_ERROR_APPLY_LAG
   variometer.set_pressure_lag( static_pressure_error.get_lag());
 #endif
 
