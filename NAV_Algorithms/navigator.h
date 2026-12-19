@@ -40,6 +40,14 @@
 #include "AHRS_ins_vel.h"
 #include "netto_vario.h"
 #include "pressure_vario.h"
+#include "static_pressure_error.h"
+#include "abstract_EEPROM_storage.h"
+
+//! correct the static pressure by the learned error c * q and compensate its lag in the pressure vario.
+//! The learning runs always.
+#ifndef STATIC_PRESSURE_ERROR_COMPENSATION
+#define STATIC_PRESSURE_ERROR_COMPENSATION 1
+#endif
 
 //! navigator runs a second AHRS "ahrs_magnetic": AHRS_type for development,
 //! or AHRS_ins_vel_t (which with INS_VEL_MAIN_AHRS is the main AHRS)
@@ -82,6 +90,7 @@ public:
 	 airborne_detector(),
 	 air_pressure_resampler_100Hz_10Hz(0.025f), // = 2.5 Hz @ 100Hz
 	 pitot_pressure(0.0f),
+	 raw_static_pressure(0.0f),
 	 TAS( 0.0f),
 	 IAS( 0.0f),
 	 old_GNSS_timestamp_ms(0),
@@ -242,8 +251,24 @@ public:
    */
   void update_pressure( float pressure)
   {
+    raw_static_pressure = pressure;
+#if STATIC_PRESSURE_ERROR_COMPENSATION
+    // pitot_pressure is 10 ms old here: negligible
+    pressure -= static_pressure_error.get_coefficient() * pitot_pressure;
+#endif
     atmosphere.set_pressure(pressure);
     air_pressure_resampler_100Hz_10Hz.respond(pressure);
+  }
+
+  //! learned static pressure error from the EEPROM
+  void set_static_pressure_error( float coefficient, float lag, bool valid)
+  {
+    static_pressure_error.set_stored( coefficient, lag, valid);
+  }
+
+  const static_pressure_error_t & get_static_pressure_error( void) const
+  {
+    return static_pressure_error;
   }
 
   //! the GNSS vario initializes its altitude itself at the first GNSS fix
@@ -326,6 +351,10 @@ public:
   void cleanup_after_landing( void)
   {
     main_ahrs().write_calibration_into_EEPROM();
+
+    float static_error[2];
+    if( static_pressure_error.merge_after_landing( static_error[0], static_error[1]))
+      permanent_data_file.store_data( STATIC_PRESSURE_ERROR, 2, static_error);
   }
 
   const float3vector & get_body_acceleration( void) const
@@ -381,6 +410,8 @@ private:
 
   pt2<float,float> 	air_pressure_resampler_100Hz_10Hz;
   float 		pitot_pressure;
+  float 		raw_static_pressure;	//!< before the static error correction
+  static_pressure_error_t static_pressure_error;
   float 		TAS;
   float 		IAS;
 

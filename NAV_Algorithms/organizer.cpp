@@ -416,6 +416,10 @@ void organizer_t::update_at_100_Hz( const imu_data_timed_t &m, const magnetomete
     if( acc_parameters_available)
       set_acceleration_calibration( acc_calibration);
 
+    float static_error[2] = { 0.0f, 0.0f };
+    bool static_error_available = permanent_data_file.retrieve_data( STATIC_PRESSURE_ERROR, 2, static_error);
+    navigator.set_static_pressure_error( static_error[0], static_error[1], static_error_available);
+
     setup_compass_calibrator_3d();
     navigator.update_geo_data( ZERO, ZERO); // just to have SOME setting ...
     navigator.tune();

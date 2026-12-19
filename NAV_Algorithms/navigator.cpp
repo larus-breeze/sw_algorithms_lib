@@ -122,6 +122,17 @@ void navigator_t::update_at_100Hz (
       );
   GNSS_new_for_vario = false;
 
+  // learn the static pressure error against the GNSS + INS vertical channel (raw pressure, not corrected)
+  static_pressure_error.update(
+      raw_static_pressure,
+      pitot_pressure,
+      variometer.get_filtered_GNSS_altitude(),
+      variometer.get_vario_uncompensated_GNSS(),
+      airborne_detector.is_airborne() && ( GNSS_fix_type != 0) && variometer.is_GNSS_vario_valid());
+#if STATIC_PRESSURE_ERROR_COMPENSATION
+  variometer.set_pressure_lag( static_pressure_error.get_lag());
+#endif
+
   pressure_vario.update ( - atmosphere.get_negative_pressure_altitude(), TAS);
 
 #if BLIND_2ND_AHRS

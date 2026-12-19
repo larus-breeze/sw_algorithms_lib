@@ -18,6 +18,8 @@
 #include "CRC32.h"
 #include "KalmanVario_UDU.h"
 #include "microphone_analysis.h"
+#include "KalmanVario.h"
+#include "static_pressure_error.h"
 
 // ---- environment stubs --------------------------------------------------
 EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> permanent_data_file;
@@ -347,6 +349,112 @@ static void test_vertical_channel( void)
   }
 }
 
+
+// ---- static pressure error learning and pneumatic lag compensation -------
+//! synthetic flight: thermal-like altitude and independent speed changes,
+//! p = p0 - rho g h( t - lag) + c q + noise
+struct static_error_simulation
+{
+  float t;
+  uint32_t random_state;
+  static_error_simulation( void) : t( 0.0f), random_state( 12345u) {}
+  float noise( void) // uniform -1 .. 1
+  {
+    random_state = random_state * 1664525u + 1013904223u;
+    return (float)( random_state >> 8) / 8388608.0f - 1.0f;
+  }
+  static float altitude( float time)
+  {
+    return 1500.0f + 120.0f * sinf( 2.0f * M_PI_F * time / 150.0f);
+  }
+  void run( static_pressure_error_t &learner, float minutes, float c, float lag,
+	    float q_amplitude = 300.0f, float usable_period = 0.0f)
+  {
+    for( unsigned i = 0; i < (unsigned)( minutes * 6000.0f); ++i)
+      {
+	t += 0.01f;
+	float h = altitude( t);
+	float w = 120.0f * 2.0f * M_PI_F / 150.0f * cosf( 2.0f * M_PI_F * t / 150.0f);
+	float q = 900.0f + q_amplitude * sinf( 2.0f * M_PI_F * t / 41.0f);
+	float p = 90000.0f - 1.0f * 9.81f * altitude( t - lag) + c * q + 2.0f * noise();
+	bool usable = usable_period <= 0.0f || fmodf( t, usable_period) > 1.0f;
+	learner.update( p, q, h, w, usable);
+      }
+  }
+};
+
+static void test_static_pressure_error( void)
+{
+  {
+    static_pressure_error_t learner;
+    learner.set_stored( 0.0f, 0.0f, false);
+    static_error_simulation sim;
+    sim.run( learner, 40.0f, 0.03f, 0.25f);
+    float c = 0.0f, lag = 0.0f;
+    bool ok = learner.get_flight_result( c, lag);
+    printf( "static error learning: %u blocks, c %.4f (0.03), lag %.3f s (0.25), active c %.4f lag %.3f s\n",
+	    learner.get_block_count(), (double)c, (double)lag,
+	    (double)learner.get_coefficient(), (double)learner.get_lag());
+    check( ok && learner.get_block_count() >= 13, "static error: blocks qualify");
+    check( fabsf( c - 0.03f) < 0.002f, "static error: coefficient learned");
+    check( fabsf( lag - 0.25f) < 0.02f, "static error: lag learned");
+    check( fabsf( learner.get_coefficient() - 0.03f) < 0.003f && fabsf( learner.get_lag() - 0.25f) < 0.03f,
+	   "static error: active values follow the flight result");
+
+    float stored_c, stored_lag;
+    check( learner.merge_after_landing( stored_c, stored_lag) && fabsf( stored_c - c) < 1e-6f,
+	   "static error: first flight result stored");
+    sim.run( learner, 40.0f, -0.01f, 0.15f);
+    check( learner.merge_after_landing( stored_c, stored_lag)
+	   && fabsf( stored_c - 0.01f) < 0.002f && fabsf( stored_lag - 0.2f) < 0.02f,
+	   "static error: flights averaged in the stored value");
+  }
+  {
+    static_pressure_error_t learner;
+    learner.set_stored( -0.05f, 0.3f, true);
+    check( learner.get_coefficient() == -0.05f && learner.get_lag() == 0.3f, "static error: stored values active at once");
+    static_error_simulation sim;
+    sim.run( learner, 12.0f, 0.0f, 0.0f, 20.0f); // too little speed variation
+    sim.run( learner, 12.0f, 0.0f, 0.0f, 300.0f, 120.0f); // interrupted every 2 min
+    float c, lag;
+    check( learner.get_block_count() == 0 && ! learner.get_flight_result( c, lag)
+	   && learner.get_coefficient() == -0.05f, "static error: unsuitable data ignored");
+    check( ! learner.merge_after_landing( c, lag), "static error: nothing stored without a flight result");
+    learner.set_stored( NAN, 0.3f, true);
+    check( learner.get_coefficient() == 0.0f && learner.get_lag() == 0.0f, "static error: implausible stored values rejected");
+  }
+  {
+    // pressure vario: altitude measurement 0.3 s late, oscillating climb (thermal) +- 6.3 m/s
+    float rms[2];
+    for( unsigned compensated = 0; compensated < 2; ++compensated)
+      {
+	KalmanVario_t filter( -1000.0f, 0.0f, 0.0f, - GRAVITY);
+	if( compensated)
+	  filter.set_delay( 0.3f);
+	float sum = 0.0f;
+	unsigned n = 0;
+	const float omega = 2.0f * M_PI_F / 30.0f;
+	for( unsigned i = 0; i < 18000; ++i)
+	  {
+	    float t = 0.01f * (float)i;
+	    float h_late = 1000.0f + 30.0f * sinf( omega * ( t - 0.3f));
+	    float a_up = - 30.0f * omega * omega * sinf( omega * t);
+	    float v_down = filter.update( - h_late, - a_up - GRAVITY);
+	    float error = v_down + 30.0f * omega * cosf( omega * t);
+	    if( i >= 12000)
+	      {
+		sum += error * error;
+		++n;
+	      }
+	  }
+	rms[compensated] = sqrtf( sum / (float)n);
+      }
+    printf( "pressure vario with 0.3 s lag: velocity error rms %.3f m/s, compensated %.3f m/s\n",
+	    (double)rms[0], (double)rms[1]);
+    check( rms[1] < 0.05f && rms[1] < 0.2f * rms[0], "pressure vario: lag compensated");
+  }
+}
+
 // feed a sine (amplitude relative to full scale) plus tiny noise for 3 s
 static microphone_record_t microphone_tone( float frequency, float amplitude, unsigned *records = 0)
 {
@@ -430,6 +538,7 @@ int main( void)
   test_ascii_formatting();
   test_vertical_channel();
   test_microphone_analysis();
+  test_static_pressure_error();
 
   printf( "%u checks, %u failed\n", checks, failures);
   return failures == 0 ? 0 : 1;

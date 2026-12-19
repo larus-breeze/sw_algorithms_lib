@@ -23,6 +23,7 @@ ARM_MATH_SOURCES := $(wildcard $(LIB)/ARM_math/*.c)
 TEST_SOURCES := test_regression.cpp $(LIB)/Output_Formatter/ascii_support.cpp \
                 $(LIB)/Persistent_Data/CRC16_table.cpp $(LIB)/Persistent_Data/CRC32_software.cpp \
                 $(LIB)/Persistent_Data/flexible_log_file.cpp $(LIB)/NAV_Algorithms/KalmanVario_UDU.cpp \
+                $(LIB)/NAV_Algorithms/KalmanVario.cpp $(LIB)/NAV_Algorithms/static_pressure_error.cpp \
                 $(LIB)/Generic_Algorithms/microphone_analysis.cpp
 # INSLIB C sources needed by the tested library parts
 INSLIB_SOURCES := $(LIB)/INSLIB/kalman_udu.c $(LIB)/INSLIB/linalg.c $(LIB)/INSLIB/miniblas.c

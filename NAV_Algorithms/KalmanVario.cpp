@@ -40,7 +40,10 @@ float KalmanVario_t::update( const float altitude, const float acceleration)
   float x_est_2 = x[2];
   float x_est_3 = x[3];
 
-  float innovation_x = altitude     - x_est_0;
+  // the altitude measurement is compared with the estimate at its time of validity
+  head = ( head + 1) % HISTORY;
+  history[head] = x_est_0;
+  float innovation_x = altitude     - history[ ( head + HISTORY - delay) % HISTORY];
   float innovation_a = acceleration - x_est_2 - x_est_3;
 
   // x[] correction
@@ -48,6 +51,16 @@ float KalmanVario_t::update( const float altitude, const float acceleration)
   x[1] = x_est_1 + Gain[1][0] * innovation_x + Gain[1][1] * innovation_a;
   x[2] = x_est_2 + Gain[2][0] * innovation_x + Gain[2][1] * innovation_a;
   x[3] = x_est_3 + Gain[3][0] * innovation_x + Gain[3][1] * innovation_a;
+
+  if( delay > 0)
+    {
+      // the correction applies to the past estimates as well (error constant over the delay),
+      // else the same residual would be corrected again in the next samples
+      const float altitude_correction = x[0] - x_est_0;
+      const float velocity_correction = x[1] - x_est_1;
+      for( unsigned k = 0; k <= delay; ++k)
+	history[ ( head + HISTORY - k) % HISTORY] += altitude_correction - (float)k * Ta * velocity_correction;
+    }
 
   return x[1]; // return velocity
 }
