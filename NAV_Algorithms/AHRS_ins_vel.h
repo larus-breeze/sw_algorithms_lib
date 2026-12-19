@@ -94,6 +94,7 @@ public:
   const float3vector& get_acceleration (void) const { return acceleration; }
 
   bool is_valid (void) const { return filter.is_initialized; }
+  unsigned get_heading_realignments (void) const { return heading_realignments; }
 
   // same names as AHRS_type
   flight_state_t get_circling_state (void) const { return circling_state; }
@@ -125,6 +126,8 @@ private:
   ins_time_us_t time_us;
   int GNSS_velocity_delay_ms;
   int GNSS_heading_delay_ms;
+  unsigned heading_mismatch_counter; //!< consecutive GNSS epochs with D-GNSS heading disagreement
+  unsigned heading_realignments;     //!< restarts at the D-GNSS heading
   float antenna_DOWN_correction;  //!< slave antenna lower / DGNSS base length
   float antenna_RIGHT_correction; //!< slave antenna more right / DGNSS base length
   float field_strength;		  //!< |expected NAV induction|
