@@ -53,6 +53,7 @@ enum EEPROM_PARAMETER_FILE_ID
   EXT_MAG_SENSOR_XFER_MATRIX,	// 4 input 3 output channels : 12 floats
   TEST_PATTERN,			// for flash fill test
   ACCELEROMETER_CALIBRATION,	// (bias / g + sensitivity) * 3 : 6 float values
+  STATIC_PRESSURE_ERROR,	// coefficient c (p_true = p - c * q) and pneumatic lag / s : 2 float values
   LOWEST_UNUSED_EEPROM_ID	// end marker
 } ;
 

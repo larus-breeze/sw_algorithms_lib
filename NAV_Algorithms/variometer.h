@@ -191,6 +191,18 @@ public:
 	  return vertical_acceleration_down();
 	}
 
+	//! GNSS + INS vertical channel initialized and running
+	bool is_GNSS_vario_valid( void) const
+	{
+	  return KalmanVario_GNSS.is_valid();
+	}
+
+	//! pneumatic lag of the static pressure, compensated in the pressure vario
+	void set_pressure_lag( float seconds)
+	{
+	  KalmanVario_pressure.set_delay( seconds);
+	}
+
 	float get_active_vario( void) const
 	{
 	  if( GNSS_availability_counter < GNSS_FIX_USAGE_DELAY || ! KalmanVario_GNSS.is_valid())
