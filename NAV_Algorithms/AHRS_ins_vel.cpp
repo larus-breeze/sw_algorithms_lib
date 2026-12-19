@@ -37,6 +37,7 @@ AHRS_ins_vel_t::AHRS_ins_vel_t (void)
   GNSS_heading_delay_ms(0),
   heading_mismatch_counter(0),
   heading_realignments(0),
+  D_GNSS_heading_aligned( false),
   antenna_DOWN_correction(0.0f),
   antenna_RIGHT_correction(0.0f),
   field_strength(0.0f),
@@ -96,7 +97,8 @@ void AHRS_ins_vel_t::update_magnetic_induction_data (const float3vector &nav_ind
 }
 
 void AHRS_ins_vel_t::restart (float roll, float pitch, float heading,
-			      const float3vector &initial_velocity, float velocity_stddev)
+			      const float3vector &initial_velocity, float velocity_stddev,
+			      float heading_stddev)
 {
   ins_vel_init_t init;
   memset( &init, 0, sizeof( init));
@@ -108,9 +110,10 @@ void AHRS_ins_vel_t::restart (float roll, float pitch, float heading,
   init.rpy_init_rad[1] = pitch;
   init.rpy_init_rad[2] = heading;
   heading_mismatch_counter = 0;
+  D_GNSS_heading_aligned = false;
   init.rpy_init_stddev_rad[0] = 0.05f;
   init.rpy_init_stddev_rad[1] = 0.05f;
-  init.rpy_init_stddev_rad[2] = 0.5f;
+  init.rpy_init_stddev_rad[2] = heading_stddev;
   memcpy( init.magnetic_n, magnetic_n_normalized, sizeof( init.magnetic_n));
 
   // keep the requested attitude even if the init fails: it is the
@@ -297,8 +300,8 @@ void AHRS_ins_vel_t::update (
 #if ! DISABLE_SAT_COMPASS
   // At start-up the heading comes from the magnetometer. With a bad calibration or a
   // disturbed field it can be far off, the 100 Hz magnetometer fusion shrinks the yaw
-  // variance and the gate then admits the D-GNSS heading only slowly: restart at the
-  // D-GNSS heading if both disagree persistently.
+  // variance and the gate then admits the D-GNSS heading only slowly: take the first
+  // D-GNSS heading after a restart, later restart if both disagree persistently.
   if( filter.is_initialized && GNSS_heading_valid && GNSS_velocity_new)
     {
       float difference = D_GNSS_yaw - euler.yaw;
@@ -307,14 +310,17 @@ void AHRS_ins_vel_t::update (
       while( difference < -M_PI_F)
 	difference += 2.0f * M_PI_F;
 
-      if( ( difference > D_GNSS_HEADING_REALIGN_LIMIT) || ( difference < -D_GNSS_HEADING_REALIGN_LIMIT))
+      if( ! D_GNSS_heading_aligned)
+	heading_mismatch_counter = D_GNSS_HEADING_REALIGN_EPOCHS; // restart now
+      else if( ( difference > D_GNSS_HEADING_REALIGN_LIMIT) || ( difference < -D_GNSS_HEADING_REALIGN_LIMIT))
 	++heading_mismatch_counter;
       else
 	heading_mismatch_counter = 0;
 
       if( heading_mismatch_counter >= D_GNSS_HEADING_REALIGN_EPOCHS)
 	{
-	  restart( euler.roll, euler.pitch, D_GNSS_yaw, GNSS_velocity, 5.0f);
+	  restart( euler.roll, euler.pitch, D_GNSS_yaw, GNSS_velocity, 5.0f, D_GNSS_RESTART_HEADING_STDDEV);
+	  D_GNSS_heading_aligned = true;
 	  ++heading_realignments;
 	}
     }

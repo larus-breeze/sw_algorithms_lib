@@ -54,9 +54,11 @@ public:
     restart( roll, pitch, heading, float3vector(), 1.0f);
   }
 
-  //! (re-)start the filter at the given attitude and velocity
+  //! (re-)start the filter at the given attitude and velocity,
+  //! the first valid D-GNSS heading then replaces the heading
   void restart (float roll, float pitch, float heading,
-		const float3vector &velocity, float velocity_stddev);
+		const float3vector &velocity, float velocity_stddev,
+		float heading_stddev = 0.5f);
 
   //! feed compass_calibrator_3D while circling (only one AHRS may do this)
   void set_calibration_learning (bool enable) { calibration_learning = enable; }
@@ -128,6 +130,7 @@ private:
   int GNSS_heading_delay_ms;
   unsigned heading_mismatch_counter; //!< consecutive GNSS epochs with D-GNSS heading disagreement
   unsigned heading_realignments;     //!< restarts at the D-GNSS heading
+  bool D_GNSS_heading_aligned;       //!< heading taken from D-GNSS since the last restart
   float antenna_DOWN_correction;  //!< slave antenna lower / DGNSS base length
   float antenna_RIGHT_correction; //!< slave antenna more right / DGNSS base length
   float field_strength;		  //!< |expected NAV induction|

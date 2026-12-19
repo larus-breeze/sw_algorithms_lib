@@ -45,6 +45,8 @@
 // (the magnetometer can lock the filter onto a wrong heading, the yaw gate then rejects the D-GNSS heading)
 #define D_GNSS_HEADING_REALIGN_LIMIT	(15.0f * M_PI_F / 180.0f)
 #define D_GNSS_HEADING_REALIGN_EPOCHS	10 // consecutive GNSS epochs beyond the limit
+// yaw stddev after a restart at the D-GNSS heading: the magnetometer must not pull it away again
+#define D_GNSS_RESTART_HEADING_STDDEV	(2.0f * M_PI_F / 180.0f)
 #define SINGLE_GNSS_DELAY		7  // M9N velocity latency measured 60..70 ms (vertical) on three aircraft
 #define MAX_GNSS_DELAY			30
 #define MINIMUM_HORIZONTAL_ACCELERATION_AHRS 1.5f
