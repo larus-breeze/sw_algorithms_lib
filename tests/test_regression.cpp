@@ -222,9 +222,11 @@ struct vertical_channel_simulation
   unsigned sample;
   uint32_t noise_state;
   float noise_amplitude;
+  float GNSS_altitude_error; // added to the reported (negative) altitude
 
   vertical_channel_simulation( float climb_rate)
-    : h( -1000.0f), v( -climb_rate), a( 0.0f), sample( 0), noise_state( 12345u), noise_amplitude( 0.0f)
+    : h( -1000.0f), v( -climb_rate), a( 0.0f), sample( 0), noise_state( 12345u), noise_amplitude( 0.0f),
+      GNSS_altitude_error( 0.0f)
   {
     filter.set_GNSS_delay_ms( DELAY * 10);
     for( unsigned i = 0; i <= DELAY; ++i)
@@ -245,7 +247,7 @@ struct vertical_channel_simulation
     // measured + g = acceleration - correction, true correction -0.1 m/s^2
     float measured = a + 0.1f - GRAVITY + noise_amplitude * noise();
     bool GNSS_new = fix && ( sample % 10 == 0);
-    filter.update( measured, GNSS_new, fix, past_h[DELAY], past_v[DELAY], 0.1f);
+    filter.update( measured, GNSS_new, fix, past_h[DELAY] + GNSS_altitude_error, past_v[DELAY], 0.1f);
     ++sample;
   }
   void run( float seconds, bool fix = true)
@@ -308,6 +310,40 @@ static void test_vertical_channel( void)
     sim.run( 30.0f);
     check( sim.filter.is_valid() && fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - sim.v) < 0.05f,
 	   "UDU vario: restart after the outage");
+  }
+  {
+    // bad first fix: altitude 700 m wrong (as D-KCOM 260804: 0 m reported at 692 m), then correct
+    vertical_channel_simulation sim( 1.0f);
+    sim.GNSS_altitude_error = 700.0f;
+    sim.run( 0.11f);
+    sim.GNSS_altitude_error = 0.0f;
+    sim.run( 2.0f);
+    float error_after_2s = fabsf( sim.filter.get_x( KalmanVario_UDU_t::NEGATIVE_ALTITUDE) - sim.h);
+    sim.run( 3.0f);
+    float error_after_5s = fabsf( sim.filter.get_x( KalmanVario_UDU_t::NEGATIVE_ALTITUDE) - sim.h);
+    printf( "UDU vario bad first fix: altitude error after 2 s %.1f m, after 5 s %.2f m\n",
+	    (double)error_after_2s, (double)error_after_5s);
+    check( error_after_5s < 1.0f, "UDU vario: realigned after a bad first fix");
+    check( fabsf( sim.filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - sim.v) < 0.1f,
+	   "UDU vario: velocity unaffected by the realignment");
+  }
+  {
+    // a short GNSS altitude spike (0.5 s, 50 m) must not realign the altitude
+    vertical_channel_simulation sim( 1.0f);
+    sim.run( 60.0f);
+    sim.GNSS_altitude_error = -50.0f;
+    sim.run( 0.5f);
+    sim.GNSS_altitude_error = 0.0f;
+    float max_error = 0.0f;
+    for( unsigned i = 0; i < 500; ++i)
+      {
+	sim.step();
+	float error = fabsf( sim.filter.get_x( KalmanVario_UDU_t::NEGATIVE_ALTITUDE) - sim.h);
+	if( error > max_error)
+	  max_error = error;
+      }
+    printf( "UDU vario GNSS spike 50 m / 0.5 s: max altitude error afterwards %.2f m\n", (double)max_error);
+    check( max_error < 5.0f, "UDU vario: short GNSS altitude spike rejected");
   }
 }
 

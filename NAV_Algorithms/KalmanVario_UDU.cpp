@@ -26,6 +26,9 @@ namespace
   constexpr float INITIAL_VELOCITY_STDDEV = 1.0f;
   constexpr float INITIAL_CORRECTION_STDDEV = 0.5f;
   constexpr unsigned MAX_SAMPLES_WITHOUT_FIX = 1000; //!< 10 s dead reckoning, then restart at the next fix
+  //! that many consecutive GNSS altitudes on the innovation gate with the same sign:
+  //! the state is wrong, not the measurement (e.g. initialized at a bad first fix) -> realign the altitude
+  constexpr unsigned ALTITUDE_REALIGN_EPOCHS = 20; //!< 2 s @ 10 Hz GNSS
 }
 
 const KalmanVario_UDU_t::config_t KalmanVario_UDU_t::default_config =
@@ -48,6 +51,8 @@ KalmanVario_UDU_t::KalmanVario_UDU_t( const config_t &configuration)
     head( 0),
     delay_samples( 8),
     samples_without_fix( 0),
+    altitude_outlier_count( 0),
+    altitude_outlier_sign( 0),
     initialized( false),
     net_acceleration_down( 0.0f)
 {
@@ -79,7 +84,21 @@ void KalmanVario_UDU_t::initialize( float negative_altitude, float velocity_down
       history[i][0] = negative_altitude;
       history[i][1] = velocity_down;
     }
+  altitude_outlier_count = 0;
   initialized = true;
+}
+
+//! shift the altitude (present and history) by 'offset', restart its variance, keep velocity and correction
+void KalmanVario_UDU_t::realign_altitude( float offset)
+{
+  x[NEGATIVE_ALTITUDE] += offset;
+  for( unsigned i = 0; i < HISTORY; ++i)
+    history[i][0] += offset;
+  // P = U diag(d) U': decouple the altitude from the other states and restart its variance
+  for( unsigned k = NEGATIVE_ALTITUDE + 1; k < N; ++k)
+    MAT_ELEM( U, NEGATIVE_ALTITUDE, k, N, N) = 0.0f;
+  d[NEGATIVE_ALTITUDE] = SQR( INITIAL_ALTITUDE_STDDEV);
+  altitude_outlier_count = 0;
 }
 
 //! x_k = Phi * x_k-1 + B * a, as INSLIB baro_alt_predict, NED instead of up
@@ -107,23 +126,29 @@ void KalmanVario_UDU_t::predict( float net_acceleration)
 }
 
 //! scalar fusion of a residual observing state 'index', chi2-downweighted
-void KalmanVario_UDU_t::fuse( unsigned index, float residual, float variance)
+//! @return true if the residual was on the innovation gate (outlier)
+bool KalmanVario_UDU_t::fuse( unsigned index, float residual, float variance)
 {
   // H P H' with H = unit vector: row 'index' of U, weighted by d
   float HPHt = d[index];
   for( unsigned k = index + 1; k < N; ++k)
     HPHt += SQR( MAT_ELEM( U, index, k, N, N)) * d[k];
 
+  bool gated = false;
   if( config.chi2_threshold > 0.0f)
     {
       float limit = config.chi2_threshold * (HPHt + variance);
       if( SQR( residual) > limit) // outlier: inflate the variance to put it onto the gate
-	variance = SQR( residual) / config.chi2_threshold - HPHt;
+	{
+	  variance = SQR( residual) / config.chi2_threshold - HPHt;
+	  gated = true;
+	}
     }
 
   float H[N] = { 0.0f };
   H[index] = 1.0f;
   kalman_udu_scalar( x, U, d, residual, variance, H, N);
+  return gated;
 }
 
 void KalmanVario_UDU_t::update( float acceleration_down, bool GNSS_new, bool GNSS_fix,
@@ -170,9 +195,21 @@ void KalmanVario_UDU_t::update( float acceleration_down, bool GNSS_new, bool GNS
       // by the first fusion also applies to the past state of the second one
       const float altitude_before = x[NEGATIVE_ALTITUDE];
       fuse( VELOCITY_DOWN, GNSS_velocity_down - history[then][1], SQR( velocity_stddev));
-      fuse( NEGATIVE_ALTITUDE,
-	    GNSS_negative_altitude - history[then][0] - (x[NEGATIVE_ALTITUDE] - altitude_before),
-	    SQR( config.altitude_stddev));
+      const float altitude_residual =
+	  GNSS_negative_altitude - history[then][0] - (x[NEGATIVE_ALTITUDE] - altitude_before);
+      const float altitude_before_fusion = x[NEGATIVE_ALTITUDE];
+      if( fuse( NEGATIVE_ALTITUDE, altitude_residual, SQR( config.altitude_stddev)))
+	{
+	  // persistent outliers of one sign: the state is wrong, realign the altitude to GNSS
+	  int sign = altitude_residual > 0.0f ? 1 : -1;
+	  if( sign != altitude_outlier_sign)
+	    altitude_outlier_count = 0;
+	  altitude_outlier_sign = sign;
+	  if( ++altitude_outlier_count >= ALTITUDE_REALIGN_EPOCHS)
+	    realign_altitude( altitude_residual - ( x[NEGATIVE_ALTITUDE] - altitude_before_fusion));
+	}
+      else
+	altitude_outlier_count = 0;
     }
 
 #if MASK_FE_UNDERFLOW

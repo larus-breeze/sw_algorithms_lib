@@ -90,7 +90,8 @@ public:
 private:
   void initialize( float negative_altitude, float velocity_down);
   void predict( float net_acceleration);
-  void fuse( unsigned index, float residual, float variance);
+  bool fuse( unsigned index, float residual, float variance);
+  void realign_altitude( float offset);
 
   config_t config;
   float x[N];
@@ -100,6 +101,8 @@ private:
   unsigned head;	//!< index of the newest history entry
   unsigned delay_samples;
   unsigned samples_without_fix;
+  unsigned altitude_outlier_count;	//!< consecutive GNSS altitudes on the innovation gate ...
+  int altitude_outlier_sign;		//!< ... with this residual sign
   bool initialized;
   float net_acceleration_down;
 };
