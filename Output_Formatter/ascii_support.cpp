@@ -197,11 +197,11 @@ void format_integer( char * &s, int32_t value)
       return;
     }
   if( value < 10)
-      *s++ = value + '0';
+      *s++ = (char)( value + '0');
     else
     {
       format_integer( s, value / 10);
-      *s++ = value % 10 + '0';
+      *s++ = (char)( value % 10 + '0');
     }
   *s=0;
 }
@@ -223,7 +223,7 @@ float my_atof(const char* s)
     float v = 0.0f;
     while (is_digit(*s))
       {
-        v = v * 10.0 + (*s - '0');
+        v = (float)( v * 10.0 + (*s - '0'));
         ++s;
       }
 
@@ -233,7 +233,7 @@ float my_atof(const char* s)
         ++s;
         while (is_digit(*s))
           {
-            v += (*s - '0') * p;
+            v = (float)( v + (*s - '0') * p);
             p *= 0.1;
             ++s;
           }
@@ -258,11 +258,11 @@ float my_atof(const char* s)
 
             float scale = 1.0f;
             e *= es;
-            while (e > 0) { scale *= 10.0; --e; }
-            while (e < 0) { scale *= 0.1; ++e; }
+            while (e > 0) { scale = (float)( scale * 10.0); --e; }
+            while (e < 0) { scale = (float)( scale * 0.1); ++e; }
             v *= scale;
         }
 
-    return sign * v;
+    return (float)sign * v;
 }
 

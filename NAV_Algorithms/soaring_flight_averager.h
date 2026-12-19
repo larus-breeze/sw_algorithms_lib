@@ -114,6 +114,7 @@ template<class value_t, bool SOFT_TRANSITIONS = true>
 
 	  break;
 	case TRANSITION: // impossible, just to keep the compiler calm
+	case ON_GROUND:  // impossible as well: active_state is either STRAIGHT_FLIGHT or CIRCLING
 	default:
 	    assert( 0);
 	  break;
@@ -168,7 +169,7 @@ template<class value_t, bool SOFT_TRANSITIONS = true>
       for (unsigned index = 0; index < N_SECTORS; ++index)
 	if( sector_sample_count[index] > 0)
 	  {
-	    average = average + sector_averages[index] * ( ONE / sector_sample_count[index]);
+	    average = average + sector_averages[index] * ( ONE / (float)sector_sample_count[index]);
 	    ++number_of_used_sectors;
 	  }
       if( number_of_used_sectors == 0)

@@ -33,7 +33,11 @@
 // magnetic induction in microtesla, the limits as fractions of the average earth field
 #define MAGNETIC_DISTURBANCE_LIMIT 	(0.1f * EARTH_INDUCTION_AVERAGE)  // warning flag, 5 uT
 #define MAGNETIC_DISTURBANCE_ACCEPTABLE	(0.04f * EARTH_INDUCTION_AVERAGE) // above: immediately complete re-calibration required, 2 uT
-#define LEGACY_CALIBRATION_GAIN_LIMIT	(0.2f * EARTH_INDUCTION_AVERAGE)  // below: stored calibration is for a unit-length field
+// stored compass calibration with gains below the limit: made for a unit-length expected field (older firmware)
+// internal magnetometer: raw data about unit length -> microtesla calibration gain ~ 50, legacy gain ~ 1
+#define LEGACY_CALIBRATION_GAIN_LIMIT	(0.2f * EARTH_INDUCTION_AVERAGE)
+// external magnetometer: raw data in microtesla (CAN listener) -> microtesla calibration gain ~ 1, legacy gain ~ 1/50
+#define LEGACY_EXT_CALIBRATION_GAIN_LIMIT	0.2f
 
 #define D_GNSS_GNSS_DELAY		8
 #define D_GNSS_HEADING_DELAY		8

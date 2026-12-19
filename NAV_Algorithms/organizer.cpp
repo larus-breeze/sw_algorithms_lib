@@ -45,7 +45,7 @@ organizer_t::organizer_t(   D_GNSS_coordinates_t &_coordinates, measurement_data
       acceleration_sums{0},
       acceleration_measurement_complete(0),
       acceleration_count_down(0),
-      external_mag_measurement({0}),
+      external_mag_measurement(),
       counter_10Hz(0),
       IMU_data_timestamp(0),
       pressure_data_timestamp(0),
@@ -359,6 +359,7 @@ bool organizer_t::on_command( communicator_command_t command)
 	      break;
 
 	    case NO_COMMAND:
+	    default:
 	      break;
 	    }
 	  return false; // report NO significant config change
@@ -414,6 +415,10 @@ void organizer_t::update_at_100_Hz( const imu_data_timed_t &m, const magnetomete
     bool acc_parameters_available = permanent_data_file.retrieve_data( ACCELEROMETER_CALIBRATION, 6, acc_calibration);
     if( acc_parameters_available)
       set_acceleration_calibration( acc_calibration);
+
+    float static_error[2] = { 0.0f, 0.0f };
+    bool static_error_available = permanent_data_file.retrieve_data( STATIC_PRESSURE_ERROR, 2, static_error);
+    navigator.set_static_pressure_error( static_error[0], static_error[1], static_error_available);
 
     setup_compass_calibrator_3d();
     navigator.update_geo_data( ZERO, ZERO); // just to have SOME setting ...

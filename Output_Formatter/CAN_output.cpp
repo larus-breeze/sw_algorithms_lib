@@ -57,7 +57,7 @@ enum CAN_ID_SENSOR
   CAN_Id_GPS_Alt	= 0x143,    //!< float MSL altitude, float geo separation
   CAN_Id_GPS_Trk_Spd	= 0x144,    //!< float ground track, float groundspeed / m/s
   CAN_Id_GPS_Sats	= 0x145,    //!< uin8_t No of Sats, (uint8_t)bool SAT FIX type
-  CAN_Id_GPS_Accuracy	= 0x146,    //!< float horizontal accuracy length / m, float heading accuracy / rad
+  CAN_Id_GPS_Accuracy	= 0x146,    //!< float D-GNSS baseline length accuracy / m, float heading accuracy / rad
   CAN_Id_GPS_Heading	= 0x147,    //!< float D-GNSS heading / rad
   CAN_Id_GPS_RelPos_NE	= 0x148,    //!< float D-GNSS relPosN, float relPosE / m
   CAN_Id_GPS_RelPos_D_Length = 0x149, //!< float D-GNSS relPosD, float relPosLength / m
@@ -157,6 +157,14 @@ void CAN_output ( const measurement_data_t &m, const D_GNSS_coordinates_t &c, st
   p.data_b[5] = c.minute;
   p.data_b[6] = c.second;
 
+#if SUPPORT_D_GNSS_ACCURACY
+  // snapshot under the guard: all D-GNSS frames from the same GNSS epoch
+  const bool D_GNSS_heading_available = ( c.sat_fix_type & SAT_HEADING) != 0;
+  const float3vector relPosNED = c.relPosNED;
+  const float relPosHeading = c.relPosHeading;
+  const D_GNSS_accuracy_t D_GNSS_accuracy = accuracy;
+#endif
+
   {
     CANpacket q( CAN_Id_GPS_Lat, 8);
     // latitude handled in degrees internally
@@ -192,31 +200,31 @@ void CAN_output ( const measurement_data_t &m, const D_GNSS_coordinates_t &c, st
   CAN_send(p, 1);
 
 #if SUPPORT_D_GNSS_ACCURACY
-  if( c.sat_fix_type & SAT_HEADING)
+  // doc_larus can_details/object_directory/gps.md: only with fix_type bit 1 (D-GNSS heading)
+  if( D_GNSS_heading_available)
     {
       p.id=CAN_Id_GPS_Accuracy;
       p.dlc=8;
-      p.data_f[0] = accuracy.relPosAccLen;
-      p.data_f[1] = accuracy.relPosHeadingAcc;
-      CAN_send(p, 1);
-
-      p.id=CAN_Id_GPS_RelPos_D_Length;
-      p.dlc=8;
-      p.data_f[0] = c.relPosNED[DOWN];
-      p.data_f[1] = accuracy.relPosLength;
+      p.data_f[0] = D_GNSS_accuracy.relPosAccLen;
+      p.data_f[1] = D_GNSS_accuracy.relPosHeadingAcc;
       CAN_send(p, 1);
 
       p.id=CAN_Id_GPS_Heading;
       p.dlc=4;
-      p.data_f[0] = c.relPosHeading;
+      p.data_f[0] = relPosHeading;
       CAN_send(p, 1);
 
       p.id=CAN_Id_GPS_RelPos_NE;
       p.dlc=8;
-      p.data_f[0] = c.relPosNED[NORTH];
-      p.data_f[1] = c.relPosNED[EAST];
+      p.data_f[0] = relPosNED[NORTH];
+      p.data_f[1] = relPosNED[EAST];
       CAN_send(p, 1);
 
+      p.id=CAN_Id_GPS_RelPos_D_Length;
+      p.dlc=8;
+      p.data_f[0] = relPosNED[DOWN];
+      p.data_f[1] = D_GNSS_accuracy.relPosLength;
+      CAN_send(p, 1);
     }
 #endif
 
