@@ -50,6 +50,8 @@
 #define STATIC_PRESSURE_ERROR_COMPENSATION 0
 #endif
 #define STATIC_ERROR_APPLY_COEFFICIENT ( STATIC_PRESSURE_ERROR_COMPENSATION == 1 || STATIC_PRESSURE_ERROR_COMPENSATION == 3)
+//! altitude for the density model: GNSS+INS fused altitude, during GNSS dropouts pressure altitude + last offset
+#define DENSITY_ALTITUDE_OFFSET_IIR	0.01f // @ 10 Hz: time constant 10 s
 #define STATIC_ERROR_APPLY_LAG ( STATIC_PRESSURE_ERROR_COMPENSATION == 1 || STATIC_PRESSURE_ERROR_COMPENSATION == 2)
 
 //! navigator runs a second AHRS "ahrs_magnetic": AHRS_type for development,
@@ -114,6 +116,8 @@ public:
 	 , GNSS_velocity_new( false)
 #endif
 	 , GNSS_new_for_vario( false)
+	 , density_altitude_offset( ZERO)
+	 , density_altitude_offset_valid( false)
   {
 #if INS_VEL_MAIN_AHRS
     // only the main AHRS may feed the shared compass calibrators
@@ -438,6 +442,8 @@ private:
   bool			GNSS_velocity_new; //!< fresh GNSS velocity for ahrs_magnetic
 #endif
   bool			GNSS_new_for_vario; //!< fresh GNSS epoch for the GNSS vario
+  float			density_altitude_offset; //!< GNSS+INS altitude - pressure altitude, bridges GNSS dropouts
+  bool			density_altitude_offset_valid;
 
   // main_ahrs(): attitude, flight state, averagers, magnetometer calibration
   // and all main outputs; second_ahrs(): the *_magnetic outputs. With

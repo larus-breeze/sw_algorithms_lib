@@ -20,6 +20,7 @@
 #include "microphone_analysis.h"
 #include "KalmanVario.h"
 #include "static_pressure_error.h"
+#include "air_density_rls.h"
 
 // ---- environment stubs --------------------------------------------------
 EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> permanent_data_file;
@@ -455,6 +456,93 @@ static void test_static_pressure_error( void)
   }
 }
 
+// air density from the online whole-flight pressure fit: synthetic 4 h flight,
+// density linear in altitude, static error 0.04 q, lag 0.2 s, 3 Pa noise,
+// pressure drift linear (exactly representable) or with a 30 Pa / 3 h sine (curved drift)
+static void simulate_air_density_rls( float drift_sine, float &first_result_s, float &max_error_after_10_min,
+				      float &rms_after_30_min, float &c_learned)
+{
+  const float rho0 = 1.20f, k = 9.0e-5f;	// rho = rho0 ( 1 - k h)
+  const float c = 0.04f, lag = 0.2f;
+  air_density_rls_t rls;
+  uint32_t random = 4711;
+  float h = 400.0f, v = 30.0f;
+  float h_history[8] = { 400.0f, 400.0f, 400.0f, 400.0f, 400.0f, 400.0f, 400.0f, 400.0f};
+  float sum2 = 0.0f;
+  unsigned n = 0;
+  bool climbing = true;
+  float top = 1000.0f, bottom = 0.0f;
+  first_result_s = -1.0f;
+  max_error_after_10_min = 0.0f;
+  for( unsigned i = 0; i < 4 * 36000; ++i)
+    {
+      float t = 0.1f * (float)i;
+      // tow to 1000 m, then thermals of 400..600 m and glides of 300 m in a slowly moving band
+      float w;
+      if( climbing)
+	{
+	  w = ( t < 300.0f) ? 2.5f : 2.0f;
+	  v = ( t < 300.0f) ? 33.0f : 25.0f;
+	  if( h > top)
+	    {
+	      climbing = false;
+	      bottom = top - 300.0f;
+	    }
+	}
+      else
+	{
+	  w = -1.2f;
+	  v = 38.0f + 6.0f * sinf( t * 0.05f);
+	  if( h < bottom)
+	    {
+	      climbing = true;
+	      top = bottom + 400.0f + 200.0f * sinf( t * 0.0005f);
+	    }
+	}
+      h += 0.1f * w;
+      for( unsigned j = 7; j > 0; --j)
+	h_history[j] = h_history[j - 1];
+      h_history[0] = h;
+      float h_late = h_history[(unsigned)( lag * 10.0f + 0.5f)];
+      float q = 0.5f * rho0 * ( 1.0f - k * h) * v * v;
+      random = random * 1664525u + 1013904223u;
+      float noise = ((float)( random >> 8) / 16777216.0f - 0.5f) * 2.0f * 1.732f * 3.0f; // 3 Pa rms
+      float p = 101000.0f + 60.0f * t / 3600.0f + drift_sine * sinf( t * 2.0f * M_PI_F / 10800.0f)
+		- GRAVITY * rho0 * ( h_late - 0.5f * k * h_late * h_late) + c * q + noise;
+      if( rls.update( p, h, q, w) && first_result_s < 0.0f)
+	first_result_s = t;
+      if( rls.is_available())
+	{
+	  float rho = rls.get_density_offset() + rls.get_density_slope() * h;
+	  float error = rho / ( rho0 * ( 1.0f - k * h)) - 1.0f;
+	  if( t > 600.0f && fabsf( error) > max_error_after_10_min)
+	    max_error_after_10_min = fabsf( error);
+	  if( t > 1800.0f)
+	    {
+	      sum2 += error * error;
+	      ++n;
+	    }
+	}
+    }
+  rms_after_30_min = sqrtf( sum2 / (float)n);
+  c_learned = rls.get_static_error_coefficient();
+}
+
+static void test_air_density_rls( void)
+{
+  float first, max_error, rms, c;
+  simulate_air_density_rls( 0.0f, first, max_error, rms, c);
+  printf( "air density RLS, linear drift: first result after %.0f s, max error after 10 min %.3f %%, rms after 30 min %.3f %%, c %.4f (0.04)\n",
+	  (double)first, (double)( max_error * 100.0f), (double)( rms * 100.0f), (double)c);
+  check( first > 0.0f && first < 300.0f, "air density RLS: result during the tow");
+  check( max_error < 0.001f && rms < 0.0002f, "air density RLS: exact model recovered (float32)");
+  check( fabsf( c - 0.04f) < 0.001f, "air density RLS: static error coefficient");
+  simulate_air_density_rls( 30.0f, first, max_error, rms, c);
+  printf( "air density RLS, curved drift: max error after 10 min %.3f %%, rms after 30 min %.3f %%, c %.4f (0.04)\n",
+	  (double)( max_error * 100.0f), (double)( rms * 100.0f), (double)c);
+  check( max_error < 0.01f && rms < 0.005f, "air density RLS: curved pressure drift");
+}
+
 // feed a sine (amplitude relative to full scale) plus tiny noise for 3 s
 static microphone_record_t microphone_tone( float frequency, float amplitude, unsigned *records = 0)
 {
@@ -539,6 +627,7 @@ int main( void)
   test_vertical_channel();
   test_microphone_analysis();
   test_static_pressure_error();
+  test_air_density_rls();
 
   printf( "%u checks, %u failed\n", checks, failures);
   return failures == 0 ? 0 : 1;
