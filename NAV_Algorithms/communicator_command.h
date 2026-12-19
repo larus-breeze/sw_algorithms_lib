@@ -12,7 +12,8 @@ typedef enum
   TIME_CONSTANT_CHANGED,
   TUNE_PRESSURE_GAUGES,
   GNSS_CONFIG_CHANGED,
-  HORIZON_LOCK_CHANGED
+  HORIZON_LOCK_CHANGED,
+  SIMULATE_LANDING	//!< CAN cmd_test_function: run the after-landing actions on the ground
 } communicator_command_t;
 
 #endif /* COMMUNICATOR_COMMAND_H_ */

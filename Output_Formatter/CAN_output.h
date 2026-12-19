@@ -60,6 +60,7 @@
 #define  CMD_CALCULATE				0x3003
 #define  CMD_TUNE				0x3004
 #define  CMD_RESET_SENSOR			0x3005
+#define  CMD_TEST_FUNCTION			0x3006
 
 #if SUPPORT_D_GNSS_ACCURACY
 void CAN_output ( const measurement_data_t &m, const D_GNSS_coordinates_t &c, state_vector_t &x, const D_GNSS_accuracy_t &a, bool horizon_activated);

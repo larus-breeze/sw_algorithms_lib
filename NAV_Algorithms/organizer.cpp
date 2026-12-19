@@ -358,6 +358,11 @@ bool organizer_t::on_command( communicator_command_t command)
 		return true; // report significant config change
 	      break;
 
+	    case SIMULATE_LANDING: // e.g. store a magnetic calibration learned on the ground
+	      cleanup_after_landing();
+	      landing_detected = true; // the logger then closes the file as after a landing
+	      break;
+
 	    case NO_COMMAND:
 	    default:
 	      break;
