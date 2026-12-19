@@ -22,7 +22,9 @@
 
     GNSS_DATA   = 30,		//!< abstract GNSS receiver output
     D_GNSS_DATA = 31,		//!< abstract D-GNSS receiver output
-    D_GNSS_ACC  = 32,		//!< abstract D-GNSS receiver accuracy
+    D_GNSS_ACC  = 32,		//!< abstract D-GNSS receiver accuracy, before each D_GNSS_DATA record
+    GNSS_ACC    = 33,		//!< GNSS_noise_t (hAcc, vAcc, D-GNSS heading accuracy) as used
+				//!< by the AHRS, before each GNSS_DATA / D_GNSS_DATA record
 
     MICROPHONE_DATA = 35,	//!< ENL and band levels, microphone_record_t, 4 Hz
 

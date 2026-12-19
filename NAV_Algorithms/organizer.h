@@ -134,6 +134,12 @@ public:
 	  return on_new_information( my_data);
 	}
 	break;
+      case GNSS_ACC: // precedes the GNSS record of the same epoch, as in the firmware
+	{
+	  update_GNSS_noise( *(GNSS_noise_t *)(input.data));
+	  return true;
+	}
+	break;
       // record types that are no input data for the organizer
       case FILE_FORMAT_VERSION:
       case LARUS_DESCRIPTION:
