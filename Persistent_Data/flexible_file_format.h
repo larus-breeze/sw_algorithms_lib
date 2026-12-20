@@ -13,6 +13,7 @@
     RUNTIME_EVENT_MARKER = 13,	//!< significant event and optional explanation value
     SENSOR_STATUS = 14,		//!< 32 bits hardware- and software status
     FLIGHT_EVENT = 15,
+    MEMORY_STATUS = 16,		//!< FreeRTOS HeapStats_t (7 x uint32), after FILE_FORMAT_VERSION
 
     BASIC_SENSOR_DATA = 20, 	//!< IMU-data, pressures, temperature
     MAGNETOMETER_DATA = 21,	//!< external magnetometer readings

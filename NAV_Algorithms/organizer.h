@@ -147,6 +147,7 @@ public:
       case EEPROM_FILE_RECORD:
       case RUNTIME_EVENT_MARKER:
       case FLIGHT_EVENT:
+      case MEMORY_STATUS:
       case BASIC_SENSOR_DATA:
       case GNSS_DATA:
       case D_GNSS_ACC:
