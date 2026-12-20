@@ -24,7 +24,9 @@ typedef enum
   GNSS_TIMEOUT_FULL,
   GNSS_DATA_ERROR,
   GNSS_RECOVERED,	// receiver delivers epochs again after a timeout (appended: keeps old codes)
-  GNSS_STALE_EPOCH	// receiver repeats the last epoch (weak reception) -> treated as no data
+  GNSS_STALE_EPOCH,	// receiver repeats the last epoch (weak reception) -> treated as no data
+  CAN_QUEUE_OVERFLOW	// CAN packet(s) dropped, subscriber queue full: value 0 = drops start,
+			// value n > 0 = drops ended, n packets lost (capped at 0x7fff)
 } debug_points;
 
 void signal_logger_event( uint32_t event);
