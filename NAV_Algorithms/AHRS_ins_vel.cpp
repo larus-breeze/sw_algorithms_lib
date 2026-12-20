@@ -200,7 +200,9 @@ void AHRS_ins_vel_t::handle_magnetic_induction (
     bool external_mag_valid,
     const float3vector &gyro)
 {
-  float3vector mag_calibrated = external_mag_valid
+  // the external magnetometer is used for attitude only once it has a calibration:
+  // uncalibrated, it delivers raw induction in its own sensor frame
+  float3vector mag_calibrated = ( external_mag_valid && external_compass_calibrator_3D.available())
       ? external_compass_calibrator_3D.calibrate( external_mag)
       : compass_calibrator_3D.calibrate( mag);
 

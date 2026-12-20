@@ -25,7 +25,10 @@
 #ifndef NAV_ALGORITHMS_NAV_TUNING_PARAMETERS_H_
 #define NAV_ALGORITHMS_NAV_TUNING_PARAMETERS_H_
 
-#define MAX_XMAG_AGE 11
+// max. age difference (ms) between the IMU sample and the external magnetometer
+// sample: the ext. mag arrives via CAN at 100 Hz and is taken after the IMU update,
+// its age at the IMU sample is 20..31 ms (median ~25 ms), so 11 ms never matched
+#define MAX_XMAG_AGE 50
 
 #define OMEGA_EARTH 7.2921150e-5f
 #define MAGNETIC_UPDATE_TIME_TENTH_SECS 9000

@@ -466,10 +466,10 @@ void AHRS_type::handle_magnetic_induction (
   update_circling_state ();
   bool circling_just_terminated = (old_circling_state == CIRCLING) && (circling_state == TRANSITION);
 
-  if (external_mag_valid)
+  // use the external magnetometer for attitude only once it has a calibration,
+  // uncalibrated it delivers raw induction in its own sensor frame (learning below is unaffected)
+  if (external_mag_valid && external_compass_calibrator_3D.available())
     {
-      // todo patch
-//      body_induction = external_compass_calibrator_3D.calibrate ( external_induction_measurement);
       float3vector mag_calibrated = external_compass_calibrator_3D.calibrate ( external_induction_measurement);
       body_induction = filter_magnetic_induction (gyro, mag_calibrated);
     }
