@@ -22,7 +22,9 @@ typedef enum
   UNSPECIFIED_ERROR,
   GNSS_TIMEOUT_HALF,
   GNSS_TIMEOUT_FULL,
-  GNSS_DATA_ERROR
+  GNSS_DATA_ERROR,
+  GNSS_RECOVERED,	// receiver delivers epochs again after a timeout (appended: keeps old codes)
+  GNSS_STALE_EPOCH	// receiver repeats the last epoch (weak reception) -> treated as no data
 } debug_points;
 
 void signal_logger_event( uint32_t event);
