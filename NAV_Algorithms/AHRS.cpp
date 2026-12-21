@@ -435,10 +435,13 @@ void AHRS_type::update_blind (
 
   float3vector mag_correction_nav = nav_induction.vector_multiply(expected_nav_induction);
 
-  mag_correction_nav *= 10.0f * recip_square_field_strength; // symmetric to acceleration
-  nav_correction[DOWN]  = 0;
-
-  nav_correction += mag_correction_nav;
+  // magnetometer: the horizontal components level the attitude using the inclination (BLIND_MAG_WEIGHT,
+  // 0: leveling by the compensated acceleration only), the vertical component is the heading error (BLIND_HDG_WEIGHT)
+  const float mag_level_factor   = BLIND_MAG_WEIGHT * recip_square_field_strength;
+  const float mag_heading_factor = BLIND_HDG_WEIGHT * recip_square_field_strength;
+  nav_correction[NORTH] += mag_correction_nav[NORTH] * mag_level_factor;
+  nav_correction[EAST]  += mag_correction_nav[EAST]  * mag_level_factor;
+  nav_correction[DOWN]   = mag_correction_nav[DOWN]  * mag_heading_factor;
 
   gyro_correction = body2nav.reverse_map (nav_correction);
 
@@ -447,7 +450,7 @@ void AHRS_type::update_blind (
   if( circling_state == STRAIGHT_FLIGHT)
     gyro_integrator += gyro_correction;
 
-  gyro_correction = gyro_correction + gyro_integrator * I_GAIN;
+  gyro_correction = gyro_correction + gyro_integrator * BLIND_I_GAIN;
 
   gyro_correction_power = SQR( gyro_correction[0]) + SQR( gyro_correction[1]) +SQR( gyro_correction[2]);
 
