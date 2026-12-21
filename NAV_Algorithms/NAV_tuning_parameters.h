@@ -82,6 +82,14 @@
 #define NEGLECTABLE_WIND	0.5f
 #define GNSS_FIX_EVALUATION_DELAY 200 // 2s
 #define GNSS_FIX_USAGE_DELAY 	1000 // 10s
+#define VARIO_BLEND_IN_TIME	3.0f //!< s, active vario: pressure vario -> GNSS vario when the GNSS vario becomes usable
+#define VARIO_BLEND_OUT_TIME	1.0f //!< s, active vario: GNSS vario (frozen without fix) -> pressure vario
+
+// GNSS outage fallback (navigator.h, GNSS_OUTAGE_FALLBACK)
+#define GNSS_OUTAGE_BLEND_IN_TIME	1.0f	//!< s, outputs -> GNSS-free AHRS (seeded with the ins_vel attitude: no step)
+#define GNSS_OUTAGE_SEED_MAX_AGE	100	//!< 1 s @ 100 Hz: seed the GNSS-free AHRS only from a GNSS-aided ins_vel
+#define GNSS_OUTAGE_RECOVERY_HOLD	1000	//!< 10 s @ 100 Hz: ins_vel converges on GNSS before it takes over again
+#define GNSS_OUTAGE_BLEND_OUT_TIME	5.0f	//!< s, outputs -> ins_vel after the recovery hold
 
 // AHRS tuning parameters:
 // These parameters have been tuned for the flight-dynamics of gliders
@@ -103,6 +111,8 @@
 #ifndef BLIND_HDG_WEIGHT
 #define BLIND_HDG_WEIGHT 	100.0f			//!< GNSS-free AHRS: magnetic heading weight (relative to BLIND_GAIN)
 #endif
+#define BLIND_MAG_MAGNITUDE_OK	0.1f	//!< GNSS-free AHRS: magnetometer fully used within +-10 % of the expected field strength,
+#define BLIND_MAG_MAGNITUDE_BAD	0.2f	//!< ... not at all beyond +-20 % (disturbed, or no geo data yet: expected field wrong)
 #define H_GAIN 			38.0f			//!< Attitude controller: horizontal gain
 #define M_H_GAIN 		6.0f			//!< Attitude controller: horizontal gain magnetic
 #define CROSS_GAIN 		0.05f		//!< Attitude controller: cross-product gain

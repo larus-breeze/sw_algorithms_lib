@@ -50,6 +50,7 @@ AHRS_ins_vel_t::AHRS_ins_vel_t (void)
   velocity(),
   acceleration(),
   nav_rotation(),
+  biases_saved( false),
   mag_filter_initialized( false),
   body_induction(),
   body_induction_error(),
@@ -69,7 +70,18 @@ AHRS_ins_vel_t::AHRS_ins_vel_t (void)
 {
   memset( &filter, 0, sizeof( filter));
   memset( magnetic_n_normalized, 0, sizeof( magnetic_n_normalized));
+  memset( acc_bias_saved, 0, sizeof( acc_bias_saved));
+  memset( gyr_bias_saved, 0, sizeof( gyr_bias_saved));
   tune();
+}
+
+void AHRS_ins_vel_t::save_biases (void)
+{
+  if( ! filter.is_initialized)
+    return;
+  memcpy( acc_bias_saved, filter.state.acc_bias, sizeof( acc_bias_saved));
+  memcpy( gyr_bias_saved, filter.state.gyr_bias, sizeof( gyr_bias_saved));
+  biases_saved = true;
 }
 
 void AHRS_ins_vel_t::tune( void)
@@ -98,7 +110,7 @@ void AHRS_ins_vel_t::update_magnetic_induction_data (const float3vector &nav_ind
 
 void AHRS_ins_vel_t::restart (float roll, float pitch, float heading,
 			      const float3vector &initial_velocity, float velocity_stddev,
-			      float heading_stddev)
+			      float heading_stddev, bool use_saved_biases)
 {
   ins_vel_init_t init;
   memset( &init, 0, sizeof( init));
@@ -114,6 +126,12 @@ void AHRS_ins_vel_t::restart (float roll, float pitch, float heading,
   init.rpy_init_stddev_rad[0] = 0.05f;
   init.rpy_init_stddev_rad[1] = 0.05f;
   init.rpy_init_stddev_rad[2] = heading_stddev;
+  if( use_saved_biases && biases_saved) // e.g. after a GNSS outage: keep what has been learned
+    for( unsigned i = 0; i < 3; ++i)
+      {
+	init.acc_bias_init_mps2[i] = acc_bias_saved[i];
+	init.gyr_bias_init_rps[i]  = gyr_bias_saved[i];
+      }
   memcpy( init.magnetic_n, magnetic_n_normalized, sizeof( init.magnetic_n));
 
   // keep the requested attitude even if the init fails: it is the
@@ -321,7 +339,9 @@ void AHRS_ins_vel_t::update (
 
       if( heading_mismatch_counter >= D_GNSS_HEADING_REALIGN_EPOCHS)
 	{
-	  restart( euler.roll, euler.pitch, D_GNSS_yaw, GNSS_velocity, 5.0f, D_GNSS_RESTART_HEADING_STDDEV);
+	  // only the heading is wrong: keep the IMU bias estimates
+	  save_biases();
+	  restart( euler.roll, euler.pitch, D_GNSS_yaw, GNSS_velocity, 5.0f, D_GNSS_RESTART_HEADING_STDDEV, true);
 	  D_GNSS_heading_aligned = true;
 	  ++heading_realignments;
 	}

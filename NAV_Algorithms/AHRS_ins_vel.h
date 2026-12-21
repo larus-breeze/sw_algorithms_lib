@@ -58,7 +58,14 @@ public:
   //! the first valid D-GNSS heading then replaces the heading
   void restart (float roll, float pitch, float heading,
 		const float3vector &velocity, float velocity_stddev,
-		float heading_stddev = 0.5f);
+		float heading_stddev = 0.5f, bool use_saved_biases = false);
+
+  //! remember the IMU bias estimates, for restart( ..., use_saved_biases = true)
+  void save_biases (void);
+
+  //! IMU bias estimates, body frame
+  float3vector get_acc_bias (void) const { return float3vector( filter.state.acc_bias); }
+  float3vector get_gyro_bias (void) const { return float3vector( filter.state.gyr_bias); }
 
   //! feed compass_calibrator_3D while circling (only one AHRS may do this)
   void set_calibration_learning (bool enable) { calibration_learning = enable; }
@@ -145,6 +152,9 @@ private:
   float3vector velocity;
   float3vector acceleration;
   float3vector nav_rotation; //!< bias-corrected rotation rate NED
+  float acc_bias_saved[3];   //!< see save_biases()
+  float gyr_bias_saved[3];
+  bool biases_saved;
 
   // magnetometer and calibration, as AHRS_type
   slope_limiter<float> mag_filter[3];

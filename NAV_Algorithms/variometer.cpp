@@ -52,6 +52,20 @@ void variometer_t::update_at_100Hz (
   KalmanVario_GNSS.update( ahrs_acceleration[DOWN], GNSS_new, GNSS_fix_available,
 			   GNSS_negative_altitude, gnss_velocity[DOWN], GNSS_speed_accuracy);
 
+  // cross-fade weight of the active vario
+  if( ( GNSS_availability_counter >= GNSS_FIX_USAGE_DELAY) && KalmanVario_GNSS.is_valid())
+    {
+      GNSS_vario_weight += FAST_SAMPLING_TIME / VARIO_BLEND_IN_TIME;
+      if( GNSS_vario_weight > 1.0f)
+	GNSS_vario_weight = 1.0f;
+    }
+  else
+    {
+      GNSS_vario_weight -= FAST_SAMPLING_TIME / VARIO_BLEND_OUT_TIME;
+      if( GNSS_vario_weight < 0.0f)
+	GNSS_vario_weight = 0.0f;
+    }
+
   // prepare GNSS vario data if we have a stable sat fix
   if ( ( GNSS_availability_counter > GNSS_FIX_EVALUATION_DELAY) && KalmanVario_GNSS.is_valid())
     {

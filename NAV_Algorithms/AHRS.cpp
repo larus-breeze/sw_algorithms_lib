@@ -435,10 +435,19 @@ void AHRS_type::update_blind (
 
   float3vector mag_correction_nav = nav_induction.vector_multiply(expected_nav_induction);
 
+  // a field strength far from the expected one (attitude-independent check) means a disturbed magnetometer
+  // or a wrong expected field (no geo data yet): fade the magnetometer out, the gyro holds the heading then
+  const float magnitude_error = abs( SQRT( body_induction * body_induction * recip_square_field_strength) - ONE);
+  float mag_weight = ONE;
+  if( magnitude_error >= BLIND_MAG_MAGNITUDE_BAD)
+    mag_weight = ZERO;
+  else if( magnitude_error > BLIND_MAG_MAGNITUDE_OK)
+    mag_weight = ( BLIND_MAG_MAGNITUDE_BAD - magnitude_error) / ( BLIND_MAG_MAGNITUDE_BAD - BLIND_MAG_MAGNITUDE_OK);
+
   // magnetometer: the horizontal components level the attitude using the inclination (BLIND_MAG_WEIGHT,
   // 0: leveling by the compensated acceleration only), the vertical component is the heading error (BLIND_HDG_WEIGHT)
-  const float mag_level_factor   = BLIND_MAG_WEIGHT * recip_square_field_strength;
-  const float mag_heading_factor = BLIND_HDG_WEIGHT * recip_square_field_strength;
+  const float mag_level_factor   = mag_weight * BLIND_MAG_WEIGHT * recip_square_field_strength;
+  const float mag_heading_factor = mag_weight * BLIND_HDG_WEIGHT * recip_square_field_strength;
   nav_correction[NORTH] += mag_correction_nav[NORTH] * mag_level_factor;
   nav_correction[EAST]  += mag_correction_nav[EAST]  * mag_level_factor;
   nav_correction[DOWN]   = mag_correction_nav[DOWN]  * mag_heading_factor;
