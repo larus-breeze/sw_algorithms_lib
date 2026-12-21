@@ -87,8 +87,22 @@
 // These parameters have been tuned for the flight-dynamics of gliders
 // and the use of the MTI high-precision IMU
 #define P_GAIN 			0.03f			//!< Attitude controller: proportional gain
-#define BLIND_GAIN 		0.06f			//!< Attitude controller: proportional gain
 #define I_GAIN 			0.00006f 		//!< Attitude controller: integral gain
+// GNSS-free AHRS (update_blind, emergency without GNSS): leveling by the centrifugally compensated acceleration,
+// heading by the magnetometer with its own gain. Tuned on 62 flights with attitude kicks (2026-12):
+// roll / pitch 0.9 / 1.2 deg rms vs. the GNSS-aided AHRS, tilt / heading recovery ~ 30 / 20 s.
+#ifndef BLIND_GAIN // overridable for parameter sweeps
+#define BLIND_GAIN 		0.005f			//!< GNSS-free AHRS: proportional gain (leveling)
+#endif
+#ifndef BLIND_I_GAIN
+#define BLIND_I_GAIN 		I_GAIN			//!< GNSS-free AHRS: integral gain
+#endif
+#ifndef BLIND_MAG_WEIGHT
+#define BLIND_MAG_WEIGHT 	2.5f			//!< GNSS-free AHRS: magnetic leveling weight (horizontal induction error)
+#endif
+#ifndef BLIND_HDG_WEIGHT
+#define BLIND_HDG_WEIGHT 	100.0f			//!< GNSS-free AHRS: magnetic heading weight (relative to BLIND_GAIN)
+#endif
 #define H_GAIN 			38.0f			//!< Attitude controller: horizontal gain
 #define M_H_GAIN 		6.0f			//!< Attitude controller: horizontal gain magnetic
 #define CROSS_GAIN 		0.05f		//!< Attitude controller: cross-product gain
