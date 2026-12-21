@@ -26,6 +26,100 @@
 
 #define INVALID -100000
 
+#if GNSS_OUTAGE_FALLBACK
+//! GNSS outage state machine, called at 100 Hz before the AHRS updates
+void navigator_t::handle_GNSS_outage( void)
+{
+  // flying: the airborne detector needs GNSS, so the airspeed alone also counts
+  // (e.g. a restart in flight without GNSS)
+  const bool flying = airborne_detector.is_airborne() || ( IAS_averager.get_output() > AIRBORNE_TRIGGER_SPEED);
+
+  if( GNSS_fix_type == 0)
+    {
+      if( samples_without_fix < GNSS_OUTAGE_SEED_MAX_AGE + 1)
+	++samples_without_fix;
+
+      if( ! GNSS_outage && flying)
+	{
+	  GNSS_outage = true;
+	  ++GNSS_outages;
+	  // Seed the GNSS-free AHRS with the ins_vel attitude, still good 200 ms after the last fix:
+	  // no step in the outputs. Not if it still serves the outputs (recovering), and not if
+	  // ins_vel has been running without GNSS for a while (e.g. outage on the ground, then the
+	  // launch): then the GNSS-free AHRS is the better one, the outputs are cross-faded.
+	  if( ( fallback_weight <= ZERO) && ahrs_magnetic.is_valid()
+	      && ( samples_without_fix <= GNSS_OUTAGE_SEED_MAX_AGE))
+	    {
+	      eulerangle<ftype> e = ahrs_magnetic.get_euler();
+	      ahrs.set_from_euler( e.roll, e.pitch, e.yaw);
+	      ahrs_magnetic.save_biases(); // GNSS-aided bias estimates, for the restart after the outage
+	    }
+	}
+    }
+  else
+    samples_without_fix = 0;
+
+  if( ( GNSS_fix_type != 0) && GNSS_outage && GNSS_velocity_new) // first fresh fix after the outage
+    {
+      // ins_vel has coasted without GNSS: restart it at the GNSS-free attitude and the GNSS velocity,
+      // it takes over after it has converged
+      eulerangle<ftype> e = ahrs.get_euler();
+      ahrs_magnetic.restart( e.roll, e.pitch, e.yaw, GNSS_velocity_3d, 5.0f, 0.5f, true);
+      GNSS_outage = false;
+      recovery_hold = GNSS_OUTAGE_RECOVERY_HOLD;
+    }
+
+  if( GNSS_outage)
+    {
+      fallback_weight += FAST_SAMPLING_TIME / GNSS_OUTAGE_BLEND_IN_TIME;
+      if( fallback_weight > ONE)
+	fallback_weight = ONE;
+    }
+  else if( recovery_hold > 0)
+    --recovery_hold;
+  else
+    {
+      fallback_weight -= FAST_SAMPLING_TIME / GNSS_OUTAGE_BLEND_OUT_TIME;
+      if( fallback_weight < ZERO)
+	fallback_weight = ZERO;
+    }
+
+  // no compass calibration learning on an attitude that has not been GNSS-aided
+  ahrs_magnetic.set_calibration_learning( fallback_weight <= ZERO);
+}
+#endif
+
+//! attitude of all outputs: ins_vel, the GNSS-free AHRS during outages, cross-faded in between
+void navigator_t::update_output_attitude( void)
+{
+#if GNSS_OUTAGE_FALLBACK
+  if( fallback_weight > ZERO)
+    {
+      if( fallback_weight >= ONE)
+	output_attitude = ahrs.get_attitude();
+      else
+	{
+	  // normalized linear interpolation, on the same hemisphere (q and -q are the same attitude)
+	  quaternion<ftype> q_ins   = main_ahrs().get_attitude();
+	  quaternion<ftype> q_blind = ahrs.get_attitude();
+	  ftype dot = ZERO;
+	  for( unsigned i = 0; i < 4; ++i)
+	    dot += q_ins[i] * q_blind[i];
+	  ftype w_blind = dot < ZERO ? - fallback_weight : fallback_weight;
+	  for( unsigned i = 0; i < 4; ++i)
+	    output_attitude[i] = ( ONE - fallback_weight) * q_ins[i] + w_blind * q_blind[i];
+	  output_attitude.normalize();
+	}
+      output_attitude.get_rotation_matrix( output_body2nav);
+      output_euler = output_attitude;
+      return;
+    }
+#endif
+  output_attitude = main_ahrs().get_attitude();
+  output_body2nav = main_ahrs().get_body2nav();
+  output_euler    = main_ahrs().get_euler();
+}
+
 // to be called at 100 Hz
 void navigator_t::update_at_100Hz (
     const float3vector &acc,
@@ -36,7 +130,26 @@ void navigator_t::update_at_100Hz (
   body_acceleration = acc;
   body_gyro = gyro;
 
-#if NAV_RUN_AHRS_TYPE
+#if GNSS_OUTAGE_FALLBACK
+  handle_GNSS_outage();
+
+  // The GNSS-free AHRS levels by the acceleration: an accelerometer bias tilts it (e.g. 0.5 m/s^2 -> 3 deg).
+  // Take ins_vel's bias estimates as long as it is GNSS-aided, keep them during outages.
+  if( ( fallback_weight <= ZERO) && ( GNSS_fix_type != 0) && ahrs_magnetic.is_valid())
+    {
+      blind_acc_bias  = ahrs_magnetic.get_acc_bias();
+      blind_gyro_bias = ahrs_magnetic.get_gyro_bias();
+    }
+  ahrs.update(
+      gyro - blind_gyro_bias, acc - blind_acc_bias,
+      mag,
+      x_mag,
+      x_mag_valid,
+      GNSS_acceleration,
+    GNSS_heading,
+    GNSS_fix_type == (SAT_FIX | SAT_HEADING),
+    TAS > 0.01f ? TAS : 0.01f); // TAS > 0 selects the GNSS-free update_blind()
+#elif NAV_RUN_AHRS_TYPE
   ahrs.update(
       gyro, acc,
       mag,
@@ -45,7 +158,7 @@ void navigator_t::update_at_100Hz (
       GNSS_acceleration,
     GNSS_heading,
     GNSS_fix_type == (SAT_FIX | SAT_HEADING),
-#if BLIND_2ND_AHRS
+#if AHRS_TYPE_BLIND
     TAS > 0.01f ? TAS : 0.01f); // TAS > 0 selects the GNSS-free update_blind()
 #else
     -1.0f); // switch to GNSS-based AHRS
@@ -90,15 +203,20 @@ void navigator_t::update_at_100Hz (
         TAS);
 #endif
 #endif
+  update_output_attitude();
+
   float3vector heading_vector;
-  heading_vector[NORTH] = main_ahrs().get_north ();
-  heading_vector[EAST]  = main_ahrs().get_east  ();
-  heading_vector[DOWN]  = main_ahrs().get_down  ();
+  heading_vector[NORTH] = output_attitude.get_north ();
+  heading_vector[EAST]  = output_attitude.get_east  ();
+  heading_vector[DOWN]  = output_attitude.get_down  ();
 
   instant_wind = GNSS_velocity_3d - heading_vector * TAS;
 
-  internal_wind_observer.process_at_100_Hz( instant_wind);
-  user_wind_observer.process_at_100_Hz( instant_wind);
+  if( GNSS_fix_type != 0) // without GNSS the wind is unknown: keep the last one
+    {
+      internal_wind_observer.process_at_100_Hz( instant_wind);
+      user_wind_observer.process_at_100_Hz( instant_wind);
+    }
 
   float3vector speed_compensator_wind = internal_wind_observer.get_speed_compensator_wind();
 
@@ -144,7 +262,7 @@ void navigator_t::update_at_100Hz (
 #else
   variometer.update_pressure_vario (
       atmosphere.get_negative_pressure_altitude(),
-      main_ahrs().get_nav_acceleration (),
+      output_body2nav * acc, // gravity included
       heading_vector,
       TAS);
 #endif
@@ -152,14 +270,14 @@ void navigator_t::update_at_100Hz (
   {
     // both use the KalmanVario vertical channel, so it cancels in the learning error
     float TE_vario_unfiltered = variometer.get_vario_uncompensated_GNSS() + variometer.get_speed_compensation_GNSS();
-    flight_state_t state = main_ahrs().get_circling_state();
+    flight_state_t state = OUTPUT_AHRS( get_circling_state());
     bool learning_allowed = airborne_detector.is_airborne() && ( GNSS_fix_type != 0)
 	&& ( state == STRAIGHT_FLIGHT || state == CIRCLING);
     netto_vario.update(
 	- variometer.get_vario_uncompensated_GNSS(),
-	main_ahrs().get_body2nav(),
+	output_body2nav,
 	TAS, IAS,
-	main_ahrs().get_G_load() * RECIP_GRAVITY,
+	OUTPUT_AHRS( get_G_load()) * RECIP_GRAVITY,
 	TE_vario_unfiltered,
 	learning_allowed);
   }
@@ -238,8 +356,8 @@ bool navigator_t::update_at_10Hz ()
     atmosphere.update_density( ZERO, false);
 
   vario_integrator.update (variometer.get_active_vario(), // here because of the update rate 10Hz
-			   main_ahrs().get_euler ().yaw,
-			   main_ahrs().get_circling_state ());
+			   output_euler.yaw,
+			   OUTPUT_AHRS( get_circling_state ()));
 
   bool landing_detected_here=false;
 
@@ -282,8 +400,8 @@ void navigator_t::report_data( state_vector_t &d)
     d.ground_speed		= get_GNSS_speed();
     d.ground_track		= get_GNSS_track();
 
-    d.euler			= main_ahrs().get_euler();
-    d.q				= main_ahrs().get_attitude();
+    d.euler			= output_euler;
+    d.q				= output_attitude;
 
     d.vario			= variometer.get_active_vario(); // todo pick one vario
     d.vario_average		= vario_integrator.get_output();
@@ -295,18 +413,18 @@ void navigator_t::report_data( state_vector_t &d)
 				= variometer.get_effective_vertical_acceleration();
 
     if( airborne_detector.is_airborne())
-      d.flight_mode 		= main_ahrs().get_circling_state();
+      d.flight_mode 		= OUTPUT_AHRS( get_circling_state());
     else
       d.flight_mode		= ON_GROUND;
 
-    d.turn_rate			= main_ahrs().get_turn_rate();
-    d.slip_angle		= main_ahrs().getSlipAngle();
-    d.pitch_angle		= main_ahrs().getPitchAngle();
-    d.G_load			= main_ahrs().get_G_load();
+    d.turn_rate			= OUTPUT_AHRS( get_turn_rate());
+    d.slip_angle		= OUTPUT_AHRS( getSlipAngle());
+    d.pitch_angle		= OUTPUT_AHRS( getPitchAngle());
+    d.G_load			= OUTPUT_AHRS( get_G_load());
     d.pressure_altitude		= - atmosphere.get_negative_pressure_altitude();
-    d.magnetic_disturbance	= main_ahrs().getMagneticDisturbance();
+    d.magnetic_disturbance	= OUTPUT_AHRS( getMagneticDisturbance());
     d.air_density		= atmosphere.get_density();
-    d.nav_induction 	= main_ahrs().get_nav_induction();
+    d.nav_induction 	= OUTPUT_AHRS( get_nav_induction());
 
 #if DEVELOPMENT_ADDITIONS
     d.vario_pressure		= variometer.get_vario_pressure();

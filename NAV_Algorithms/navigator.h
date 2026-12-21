@@ -58,18 +58,30 @@
 //! or AHRS_ins_vel_t (which with INS_VEL_MAIN_AHRS is the main AHRS)
 #define NAV_SECOND_AHRS ( DEVELOPMENT_ADDITIONS || INS_VEL_2ND_AHRS)
 
-//! AHRS_type "ahrs" runs as the main AHRS, or for comparison in development.
-//! Not in the hardware build with INS_VEL_MAIN_AHRS: ins_vel is the only AHRS.
-#define NAV_RUN_AHRS_TYPE ( DEVELOPMENT_ADDITIONS || ! INS_VEL_MAIN_AHRS)
+//! GNSS outage fallback, with INS_VEL_MAIN_AHRS: AHRS_type "ahrs" runs GNSS-free (update_blind) all the time.
+//! If the GNSS fix is lost in flight, the outputs (attitude, flight state, pressure vario input) switch to it,
+//! seeded with the last ins_vel attitude: no step. When GNSS is back, ins_vel restarts at the GNSS-free attitude
+//! and takes over again after GNSS_OUTAGE_RECOVERY_HOLD with a smooth attitude transition.
+#ifndef GNSS_OUTAGE_FALLBACK
+#define GNSS_OUTAGE_FALLBACK INS_VEL_MAIN_AHRS
+#endif
+#if GNSS_OUTAGE_FALLBACK && ! INS_VEL_MAIN_AHRS
+#error "GNSS_OUTAGE_FALLBACK needs INS_VEL_MAIN_AHRS"
+#endif
 
-//! experimental: AHRS_type "ahrs" runs GNSS-free (update_blind) as the second AHRS
-//! and feeds the pressure vario, which then needs no GNSS at all
+//! AHRS_type "ahrs" runs as the main AHRS, as the GNSS outage fallback, or for comparison in development.
+#define NAV_RUN_AHRS_TYPE ( DEVELOPMENT_ADDITIONS || ! INS_VEL_MAIN_AHRS || GNSS_OUTAGE_FALLBACK)
+
+//! analysis: the pressure vario is always fed by the GNSS-free AHRS (not by the output attitude)
 #ifndef BLIND_2ND_AHRS
 #define BLIND_2ND_AHRS 0
 #endif
 #if BLIND_2ND_AHRS && ! ( INS_VEL_MAIN_AHRS && NAV_RUN_AHRS_TYPE)
 #error "BLIND_2ND_AHRS needs INS_VEL_MAIN_AHRS and AHRS_type running as the second AHRS"
 #endif
+
+//! AHRS_type "ahrs" runs GNSS-free (update_blind)
+#define AHRS_TYPE_BLIND ( INS_VEL_MAIN_AHRS && ( BLIND_2ND_AHRS || GNSS_OUTAGE_FALLBACK))
 
 //! organizes horizontal navigation, wind observation and variometer
 class navigator_t
@@ -118,6 +130,18 @@ public:
 	 , GNSS_new_for_vario( false)
 	 , density_altitude_offset( ZERO)
 	 , density_altitude_offset_valid( false)
+#if GNSS_OUTAGE_FALLBACK
+	 , GNSS_outage( false)
+	 , fallback_weight( ZERO)
+	 , recovery_hold( 0)
+	 , samples_without_fix( 0)
+	 , GNSS_outages( 0)
+	 , blind_acc_bias()
+	 , blind_gyro_bias()
+#endif
+	 , output_attitude()
+	 , output_body2nav()
+	 , output_euler()
   {
 #if INS_VEL_MAIN_AHRS
     // only the main AHRS may feed the shared compass calibrators
@@ -180,6 +204,26 @@ public:
       default:
 	return false;
     }
+  }
+
+  //! the outputs come from the GNSS-free AHRS (GNSS outage in flight, or recovering from one)
+  bool is_GNSS_fallback_active( void) const
+  {
+#if GNSS_OUTAGE_FALLBACK
+    return fallback_weight > ZERO;
+#else
+    return false;
+#endif
+  }
+
+  //! number of GNSS outages in flight handled by the fallback
+  unsigned get_GNSS_outages( void) const
+  {
+#if GNSS_OUTAGE_FALLBACK
+    return GNSS_outages;
+#else
+    return 0;
+#endif
   }
 
   bool get_magnetic_disturbance_bad_status(void)
@@ -444,6 +488,28 @@ private:
   bool			GNSS_new_for_vario; //!< fresh GNSS epoch for the GNSS vario
   float			density_altitude_offset; //!< GNSS+INS altitude - pressure altitude, bridges GNSS dropouts
   bool			density_altitude_offset_valid;
+#if GNSS_OUTAGE_FALLBACK
+  bool			GNSS_outage;	 //!< GNSS fix lost in flight: the GNSS-free AHRS is in charge
+  float			fallback_weight; //!< output attitude: 0 = ins_vel, 1 = GNSS-free AHRS, cross-faded
+  unsigned		recovery_hold;	 //!< 100 Hz ticks until ins_vel takes over after the recovery
+  unsigned		samples_without_fix; //!< 100 Hz ticks since the GNSS fix was lost (saturating)
+  unsigned		GNSS_outages;	 //!< count of handled outages
+  float3vector		blind_acc_bias;	 //!< ins_vel's IMU bias estimates, removed from the GNSS-free AHRS input,
+  float3vector		blind_gyro_bias; //!< taken while ins_vel is GNSS-aided, frozen during outages
+#endif
+  quaternion<ftype>	output_attitude; //!< attitude of all outputs, see update_output_attitude()
+  float3matrix		output_body2nav;
+  eulerangle<ftype>	output_euler;
+
+  void handle_GNSS_outage( void);
+  void update_output_attitude( void);
+
+  //! outputs taken from one of the AHRS: the GNSS-free one if it dominates the output attitude
+#if GNSS_OUTAGE_FALLBACK
+#define OUTPUT_AHRS( call) ( fallback_weight >= 0.5f ? ahrs.call : main_ahrs().call)
+#else
+#define OUTPUT_AHRS( call) ( main_ahrs().call)
+#endif
 
   // main_ahrs(): attitude, flight state, averagers, magnetometer calibration
   // and all main outputs; second_ahrs(): the *_magnetic outputs. With

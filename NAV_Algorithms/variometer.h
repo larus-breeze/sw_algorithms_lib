@@ -58,6 +58,7 @@ public:
     GNSS_INS_speedcomp_fusioner(SPEED_COMPENSATION_FUSIONER_FEEDBACK),
     pressure_speedcomp_fusioner(SPEED_COMPENSATION_FUSIONER_FEEDBACK),
     GNSS_availability_counter(0),
+    GNSS_vario_weight(0.0f),
     speed_compensation_INS_GNSS_1(0.0f),
     speed_compensation_kalman_2(0.0f),
     speed_compensation_energy_3(0.0f),
@@ -203,12 +204,21 @@ public:
 	  KalmanVario_pressure.set_delay( seconds);
 	}
 
+	//! GNSS vario when usable, else the pressure vario, cross-faded (no steps at GNSS dropouts / recoveries)
 	float get_active_vario( void) const
 	{
-	  if( GNSS_availability_counter < GNSS_FIX_USAGE_DELAY || ! KalmanVario_GNSS.is_valid())
+	  if( GNSS_vario_weight <= 0.0f)
 	    return vario_averager_pressure.get_output();
-	  else
+	  if( GNSS_vario_weight >= 1.0f)
 	    return vario_averager_GNSS.get_output();
+	  return GNSS_vario_weight * vario_averager_GNSS.get_output()
+	      + ( 1.0f - GNSS_vario_weight) * vario_averager_pressure.get_output();
+	}
+
+	//! 1: the active vario is the GNSS vario, 0: the pressure vario
+	float get_GNSS_vario_weight( void) const
+	{
+	  return GNSS_vario_weight;
 	}
 
 private:
@@ -234,6 +244,7 @@ private:
 	HP_LP_fusion <float, float> GNSS_INS_speedcomp_fusioner;
 	HP_LP_fusion <float, float> pressure_speedcomp_fusioner;
 	unsigned GNSS_availability_counter;
+	float GNSS_vario_weight; //!< see get_active_vario()
 
 	// variometer-related signals
 	float speed_compensation_INS_GNSS_1;
