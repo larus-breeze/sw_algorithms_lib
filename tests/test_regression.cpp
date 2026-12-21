@@ -18,16 +18,42 @@
 #include "CRC32.h"
 #include "KalmanVario_UDU.h"
 #include "microphone_analysis.h"
+#include "organizer.h"
+#include "NMEA_format.h"
 #include "KalmanVario.h"
 #include "static_pressure_error.h"
 #include "air_density_rls.h"
 
 // ---- environment stubs --------------------------------------------------
 EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> permanent_data_file;
+uint32_t system_state;
 void FLASH_write( uint32_t * dest, uint32_t * source, unsigned n_words, bool)
 {
   memcpy( dest, source, n_words * sizeof( uint32_t));
 }
+
+bool read_EEPROM_value( EEPROM_PARAMETER_ID id, float &value) // returns true on error, like the firmware
+{
+  return not permanent_data_file.retrieve_data( id, 1, &value);
+}
+bool write_EEPROM_value( EEPROM_PARAMETER_ID id, float value)
+{
+  return permanent_data_file.store_data( id, 1, &value);
+}
+float configuration( EEPROM_PARAMETER_ID id)
+{
+  float value = 0.0f;
+  if( read_EEPROM_value( id, value))
+    for( const persistent_data_t * p = PERSISTENT_DATA; p < PERSISTENT_DATA + PERSISTENT_DATA_ENTRIES; ++p)
+      if( p->id == id)
+	value = p->default_value;
+  return value;
+}
+void signal_logger_event( uint32_t) {}
+void trigger_compass_calibrator_3D_calculation( bool) {}
+static magnetic_calculation_data_t magnetic_calculation_data;
+compass_calibrator_3D_t compass_calibrator_3D( magnetic_calculation_data);
+compass_calibrator_3D_t external_compass_calibrator_3D( magnetic_calculation_data);
 
 static uint32_t log_buffer[512];
 static unsigned log_words = 0;
@@ -620,6 +646,92 @@ static void test_microphone_analysis( void)
 	 "microphone: no aliasing into lower octaves");
 }
 
+// the organizer reads its configuration on initialization
+static void setup_default_configuration( void)
+{
+  static uint32_t storage[256];
+  memset( storage, 0xff, sizeof storage);
+  permanent_data_file.set_memory_virgin( storage, storage + 256);
+  check( ensure_EEPROM_parameter_integrity(), "default configuration stored");
+}
+
+// The organizer divides the 100 Hz IMU rate down to its 10 Hz part. That part
+// clears GNSS_VELOCITY_ACCURACY_BAD (no GNSS data here), so setting the bit before
+// every sample shows when it runs.
+static void test_organizer_slow_update_rate( void)
+{
+  setup_default_configuration();
+
+  static D_GNSS_coordinates_t coordinates;
+  static measurement_data_t observations;
+  static organizer_t organizer( coordinates, observations);
+  organizer.initialize_before_measurement();
+
+  imu_data_timed_t imu = {};
+  imu.acc[2] = -GRAVITY;
+  input_data_t input;
+  input.type = IMU_DATA;
+  input.data = &imu;
+
+  unsigned updates = 0, samples_since_update = 0;
+  bool period_ok = true;
+  for( unsigned i = 0; i < 1000; ++i)
+    {
+      update_system_state_set( GNSS_VELOCITY_ACCURACY_BAD);
+      imu.timestamp += 10;
+      organizer.on_new_information( input);
+      ++samples_since_update;
+      if( (system_state & GNSS_VELOCITY_ACCURACY_BAD) == 0)
+	{
+	  ++updates;
+	  if( samples_since_update != 10)
+	    period_ok = false;
+	  samples_since_update = 0;
+	}
+    }
+  check( updates == 100, "organizer: 100 slow updates in 1000 IMU samples (10 Hz)");
+  check( period_ok, "organizer: slow update on every 10th IMU sample");
+}
+
+// Supply voltage and sensor temperature reach the outputs only through the
+// organizer: report_data() writes its copies into the observations.
+static void test_organizer_supplementary_data( void)
+{
+  setup_default_configuration();
+
+  static D_GNSS_coordinates_t coordinates;
+  static measurement_data_t observations;
+  static state_vector_t state;
+  static organizer_t organizer( coordinates, observations);
+  organizer.initialize_before_measurement();
+
+  supplementary_data_t data = {};
+  input_data_t input;
+  input.type = SUPPLEMENTARY_DATA;
+  input.data = &data;
+
+  data.supply_voltage = 13.6f;
+  data.sensor_temperature = 25.5f;
+  check( organizer.on_new_information( input), "organizer: supplementary data accepted");
+  organizer.report_data( state);
+  check( observations.supply_voltage == 13.6f, "organizer: supply voltage reported");
+  check( observations.static_sensor_temperature == 25.5f, "organizer: sensor temperature reported");
+
+  static string_buffer_t NMEA;
+  NMEA.length = 0;
+  format_NMEA_string_slow( observations, coordinates, state, "test", NMEA);
+  NMEA.string[NMEA.length] = 0;
+  check( strstr( NMEA.string, "$PLARB,13.60*") != 0, "NMEA: supply voltage in $PLARB");
+
+  // values must follow the input, also below 0 degrees
+  data.supply_voltage = 11.2f;
+  data.sensor_temperature = -10.25f;
+  organizer.on_new_information( input);
+  organizer.report_data( state);
+  check( observations.supply_voltage == 11.2f, "organizer: supply voltage updated");
+  check( observations.static_sensor_temperature == -10.25f, "organizer: sensor temperature updated");
+}
+
 int main( void)
 {
   test_eeprom_file_system();
@@ -630,6 +742,8 @@ int main( void)
   test_ascii_formatting();
   test_vertical_channel();
   test_microphone_analysis();
+  test_organizer_slow_update_rate();
+  test_organizer_supplementary_data();
   test_static_pressure_error();
   test_air_density_rls();
 
