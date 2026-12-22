@@ -30,6 +30,7 @@
 #include "soaring_flight_averager.h"
 #include "accumulating_averager.h"
 #include "persistent_data.h"
+#include "NAV_tuning_parameters.h"
 
 //! mechanisms to filter wind data
 class wind_oberserver_t
@@ -47,7 +48,9 @@ public:
     circling_wind_averager(),
     circling_state( STRAIGHT_FLIGHT),
     old_circling_state( STRAIGHT_FLIGHT),
-    wind_correction_nav()
+    wind_correction_nav(),
+    circle_mean_weight( 0.0f),
+    circling_average_weight( 0.0f)
   {}
 
   void tune( void)
@@ -63,21 +66,17 @@ public:
     : (SLOW_SAMPLING_TIME / configuration( MEAN_WIND_TC) ) );
   }
 
-  // wind reported to the user
+  //! wind reported to the user: short-term average in straight flight, last circle mean otherwise.
+  //! Crossfaded over WIND_BLEND_TIME, a hard switch made the output jump by up to 10 m/s
   float3vector get_instant_value( void) const
   {
-    if( circling_state != STRAIGHT_FLIGHT)
-      return wind_average_observer.get_output(); // report last circle mean
-    else
-      return instant_wind_averager.get_output(); // report short-term average
+    return blend( instant_wind_averager.get_output(), wind_average_observer.get_output(), circle_mean_weight);
   }
 
+  //! average wind: circling wind average while circling, soaring flight average otherwise (crossfaded)
   float3vector get_average_value( void) const
   {
-    if( circling_state == CIRCLING)
-      return circling_wind_averager.get_average();
-    else
-      return wind_average_observer.get_output();
+    return blend( wind_average_observer.get_output(), circling_wind_averager.get_average(), circling_average_weight);
   }
 
   void process_at_100_Hz( const float3vector &instant_wind)
@@ -91,6 +90,9 @@ public:
   void process_at_10_Hz( const AHRS_t & ahrs)
   {
     circling_state = ahrs.get_circling_state ();
+    const float3vector shown_average = get_average_value(); // before this step, seed for a new circle
+    step_weight( circle_mean_weight, circling_state != STRAIGHT_FLIGHT);
+    step_weight( circling_average_weight, circling_state == CIRCLING);
 
     float3vector instant_wind = wind_resampler_100_10Hz.get_output();
     wind_average_observer.update(
@@ -108,7 +110,8 @@ public:
       {
         if( old_circling_state == TRANSITION) // when starting to circle
   	{
-  	  circling_wind_averager.reset( wind_average_observer.get_output(), 100);
+	  // seed: the average shown so far (= soaring flight average unless circling resumes during the crossfade)
+  	  circling_wind_averager.reset( shown_average, 100);
   	  relative_wind_observer.reset({0});
   	}
         else
@@ -146,6 +149,26 @@ public:
 
 
 private:
+  //! (1 - weight) * a + weight * b, exact a / b at the ends
+  static float3vector blend( const float3vector &a, const float3vector &b, float weight)
+  {
+    if( weight <= 0.0f)
+      return a;
+    if( weight >= 1.0f)
+      return b;
+    return a * ( 1.0f - weight) + b * weight;
+  }
+
+  //! move weight towards 1 (target true) or 0 at 10 Hz, full range in WIND_BLEND_TIME
+  static void step_weight( float &weight, bool target)
+  {
+    const float step = SLOW_SAMPLING_TIME / WIND_BLEND_TIME;
+    if( target)
+      weight = ( weight + step < 1.0f) ? weight + step : 1.0f;
+    else
+      weight = ( weight - step > 0.0f) ? weight - step : 0.0f;
+  }
+
   pt2<float3vector,float> wind_resampler_100_10Hz;
   pt2<float3vector,float> instant_wind_averager;
   soaring_flight_averager< float3vector, true> wind_average_observer; // configure wind average clamping on first circle
@@ -154,6 +177,8 @@ private:
   flight_state_t circling_state;
   flight_state_t old_circling_state;
   float3vector wind_correction_nav;
+  float circle_mean_weight;	 //!< get_instant_value(): 0 short-term average, 1 last circle mean
+  float circling_average_weight; //!< get_average_value(): 0 soaring flight average, 1 circling wind average
 };
 
 #endif /* NAV_ALGORITHMS_WIND_OBSERVER_H_ */
