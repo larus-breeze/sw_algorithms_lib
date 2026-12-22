@@ -70,6 +70,8 @@ enum EEPROM_PARAMETER_ID
   QNH_OFFSET,
 
   MAG_AUTO_CALIB=17,
+
+  NMEA_GGA_RMC_OFF=20,	// 1: no $GPRMC and $GPGGA in the NMEA output
   
   VARIO_TC=30,
   VARIO_INT_TC,

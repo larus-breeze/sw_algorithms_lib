@@ -40,6 +40,8 @@ ROM persistent_data_t PERSISTENT_DATA[]=
 
 	{MAG_AUTO_CALIB, "Mag_Auto_Calib",	false,  0.0f, 0},	//! Magnetic calibration automatic (legacy / compatibility)
 
+	{NMEA_GGA_RMC_OFF, "GGA_RMC_off",	false,  0.0f, 0},	//! 1: omit $GPRMC and $GPGGA in the NMEA output
+
 	{VARIO_TC,	"Vario_TC",		false, 2.0f, 0}, 	//! Vario time constant unsigned
 	{VARIO_INT_TC,	"Vario_Int_TC",		false, 30.0f, 0},	//! Vario integrator time constant
 	{WIND_TC,	"Wind_TC",		false, 5.0f, 0}, 	//! Wind fast time constant
@@ -123,6 +125,7 @@ bool EEPROM_convert( EEPROM_PARAMETER_ID id, EEPROM_data_t & EEPROM_value, float
     case BOARD_ID:
     case GNSS_CONFIGURATION:
     case MAG_AUTO_CALIB:
+    case NMEA_GGA_RMC_OFF:
     case HORIZON:
       if( read)
 	value = (float)(EEPROM_value.u16);

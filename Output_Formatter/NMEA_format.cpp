@@ -412,15 +412,18 @@ void format_NMEA_string_fast( const state_vector_t &output_data, string_buffer_t
 }
 
 //! this procedure formats all our NMEA sequences
-void format_NMEA_string_slow( const measurement_data_t &m, const D_GNSS_coordinates_t &c, const state_vector_t &output_data, const char *fw_version, string_buffer_t &NMEA_buf)
+void format_NMEA_string_slow( const measurement_data_t &m, const D_GNSS_coordinates_t &c, const state_vector_t &output_data, const char *fw_version, string_buffer_t &NMEA_buf, bool GGA_RMC_enabled)
 {
   char *next = NMEA_buf.string + NMEA_buf.length;
 
-  // NMEA-format time, position, groundspeed, track data
-  format_RMC ( c, output_data.ground_speed, output_data.ground_track, next);
+  if( GGA_RMC_enabled) // see EEPROM parameter GGA_RMC_off
+    {
+      // NMEA-format time, position, groundspeed, track data
+      format_RMC ( c, output_data.ground_speed, output_data.ground_track, next);
 
-  // NMEA-format position report, sat number and GEO separation
-  format_GGA ( c, next);
+      // NMEA-format position report, sat number and GEO separation
+      format_GGA ( c, next);
+    }
 
   // battery_voltage
   format_PLARB( m.supply_voltage, next);
