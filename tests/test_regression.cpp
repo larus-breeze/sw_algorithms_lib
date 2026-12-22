@@ -756,6 +756,16 @@ static void test_organizer_supplementary_data( void)
   format_NMEA_string_slow( observations, coordinates, state, "test", NMEA);
   NMEA.string[NMEA.length] = 0;
   check( strstr( NMEA.string, "$PLARB,13.60*") != 0, "NMEA: supply voltage in $PLARB");
+  check( strstr( NMEA.string, "$GPRMC,") != 0 && strstr( NMEA.string, "$GPGGA,") != 0, "NMEA: $GPRMC and $GPGGA by default");
+
+  // EEPROM parameter GGA_RMC_off = 1: both sentences omitted, the rest unchanged
+  NMEA.length = 0;
+  format_NMEA_string_slow( observations, coordinates, state, "test", NMEA, false);
+  NMEA.string[NMEA.length] = 0;
+  check( strstr( NMEA.string, "$GPRMC,") == 0 && strstr( NMEA.string, "$GPGGA,") == 0, "NMEA: GGA_RMC_off omits $GPRMC and $GPGGA");
+  check( strstr( NMEA.string, "$PLARB,13.60*") != 0, "NMEA: GGA_RMC_off keeps $PLARB");
+  check( find_parameter_from_ID( NMEA_GGA_RMC_OFF) != 0
+	 && find_parameter_from_ID( NMEA_GGA_RMC_OFF)->default_value == 0.0f, "EEPROM: GGA_RMC_off exists, default 0");
 
   // values must follow the input, also below 0 degrees
   data.supply_voltage = 11.2f;
