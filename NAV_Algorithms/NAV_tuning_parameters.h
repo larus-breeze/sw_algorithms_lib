@@ -84,6 +84,7 @@
 #define GNSS_FIX_USAGE_DELAY 	1000 // 10s
 #define VARIO_BLEND_IN_TIME	3.0f //!< s, active vario: pressure vario -> GNSS vario when the GNSS vario becomes usable
 #define VARIO_BLEND_OUT_TIME	1.0f //!< s, active vario: GNSS vario (frozen without fix) -> pressure vario
+#define WIND_BLEND_TIME		3.0f //!< s, user wind outputs: crossfade between straight-flight and circling wind estimates
 
 // GNSS outage fallback (navigator.h, GNSS_OUTAGE_FALLBACK)
 #define GNSS_OUTAGE_BLEND_IN_TIME	1.0f	//!< s, outputs -> GNSS-free AHRS (seeded with the ins_vel attitude: no step)
