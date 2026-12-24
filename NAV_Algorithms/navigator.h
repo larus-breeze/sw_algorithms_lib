@@ -216,6 +216,14 @@ public:
 #endif
   }
 
+#if NAV_SECOND_AHRS && INS_VEL_2ND_AHRS
+  //! the ins_vel AHRS itself, without the GNSS-outage crossfade (diagnostics)
+  const AHRS_ins_vel_t & get_ins_vel_ahrs( void) const
+  {
+    return ahrs_magnetic;
+  }
+#endif
+
   //! number of GNSS outages in flight handled by the fallback
   unsigned get_GNSS_outages( void) const
   {
