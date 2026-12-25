@@ -32,6 +32,7 @@
 #include "integrator.h"
 #include "compass_calibrator_3D.h"
 #include "HP_LP_fusion.h"
+#include "D_GNSS_baseline.h"
 #include "pt2.h"
 #include "slope_limiter.h"
 #include "RMS_rectifier.h"
@@ -304,8 +305,7 @@ private:
   pt2<float, float> G_load_averager;
   RMS_rectifier<float> magnetic_disturbance_averager; //!< abs( observed_induction - expected_induction)
 
-  float antenna_DOWN_correction;  //!< slave antenna lower / DGNSS base length
-  float antenna_RIGHT_correction; //!< slave antenna more right / DGNSS base length
+  D_GNSS_baseline_t D_GNSS_baseline; //!< antenna geometry, see D_GNSS_baseline.h
   float heading_difference_AHRS_DGNSS;
   float cross_acc_correction;
   float magnetic_control_gain; //!< declination-dependent magnetic control loop gain

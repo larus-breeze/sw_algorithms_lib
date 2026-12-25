@@ -63,6 +63,10 @@ typedef struct
 
     ins_meas_yaw_t yaw; /**< absolute yaw (heading) */
     int yaw_delay_ms;   /**< > 0: yaw is this many ms old */
+    float yaw_baseline_body[3]; /**< all zero: yaw is the ZYX yaw angle. Else yaw is the
+                                     azimuth atan2(E, N) of this body-frame vector rotated
+                                     into NED, e.g. a D-GNSS antenna baseline (primary ->
+                                     secondary antenna, any direction and length) */
 
     bool zero_velocity_update; /**< we know v == 0 */
     bool zero_rotation_update; /**< we know omega == 0 */

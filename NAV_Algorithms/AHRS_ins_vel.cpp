@@ -38,8 +38,7 @@ AHRS_ins_vel_t::AHRS_ins_vel_t (void)
   heading_mismatch_counter(0),
   heading_realignments(0),
   D_GNSS_heading_aligned( false),
-  antenna_DOWN_correction(0.0f),
-  antenna_RIGHT_correction(0.0f),
+  D_GNSS_baseline(),
   field_strength(0.0f),
   expected_nav_induction(),
   attitude(),
@@ -91,8 +90,8 @@ void AHRS_ins_vel_t::tune( void)
 				  ? D_GNSS_GNSS_DELAY : SINGLE_GNSS_DELAY);
   GNSS_heading_delay_ms = 10 * D_GNSS_HEADING_DELAY;
 
-  antenna_DOWN_correction  = configuration( ANT_SLAVE_DOWN)  / configuration( ANT_BASELENGTH);
-  antenna_RIGHT_correction = configuration( ANT_SLAVE_RIGHT) / configuration( ANT_BASELENGTH);
+  D_GNSS_baseline.configure( configuration( ANT_BASELENGTH),
+			     configuration( ANT_SLAVE_DOWN), configuration( ANT_SLAVE_RIGHT));
 }
 
 void AHRS_ins_vel_t::update_magnetic_induction_data (const float3vector &nav_induction_expected)
@@ -312,10 +311,8 @@ void AHRS_ins_vel_t::update (
   update_circling_state();
   handle_magnetic_induction( mag, external_mag, external_mag_valid, gyro);
 
-  // D-GNSS heading, corrected for the antenna alignment as AHRS_type does
-  float D_GNSS_yaw = GNSS_heading
-      + antenna_DOWN_correction  * SIN( euler.roll)
-      - antenna_RIGHT_correction * COS( euler.roll);
+  // yaw from the D-GNSS heading (azimuth of the antenna baseline), exact for any antenna geometry
+  float D_GNSS_yaw = D_GNSS_baseline.yaw_from_heading( GNSS_heading, euler.roll, euler.pitch);
 
 #if ! DISABLE_SAT_COMPASS
   // At start-up the heading comes from the magnetometer. With a bad calibration or a
@@ -403,8 +400,11 @@ void AHRS_ins_vel_t::update (
 #if ! DISABLE_SAT_COMPASS
       if( GNSS_heading_valid && GNSS_velocity_new) // heading arrives with the velocity
 	{
+	  // fused as the azimuth of the antenna baseline, see D_GNSS_baseline.h
 	  m.yaw.is_valid = true;
-	  m.yaw.yaw_rad = D_GNSS_yaw;
+	  m.yaw.yaw_rad = GNSS_heading;
+	  for( unsigned i = 0; i < 3; ++i)
+	    m.yaw_baseline_body[i] = D_GNSS_baseline.get_body()[i];
 	  m.yaw.stddev_rad = GNSS_noise.heading_acc > MIN_GNSS_HEADING_ACC
 	      ? GNSS_noise.heading_acc : MIN_GNSS_HEADING_ACC;
 	  m.yaw_delay_ms = GNSS_heading_delay_ms;

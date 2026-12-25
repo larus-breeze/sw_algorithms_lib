@@ -23,6 +23,7 @@
 #include "KalmanVario.h"
 #include "static_pressure_error.h"
 #include "air_density_rls.h"
+#include "D_GNSS_baseline.h"
 
 // ---- environment stubs --------------------------------------------------
 EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> permanent_data_file;
@@ -776,6 +777,55 @@ static void test_organizer_supplementary_data( void)
   check( observations.static_sensor_temperature == -10.25f, "organizer: sensor temperature updated");
 }
 
+//! D-GNSS heading -> yaw for any antenna geometry: the yaw recovered from the azimuth of the
+//! rotated baseline must equal the true yaw, also for a secondary antenna behind the primary
+static void test_D_GNSS_baseline( void)
+{
+  const float geometry[][3] = { // baselength, slave down, slave right / m
+      { 1.34f, 0.12f, -0.047f}, { -4.7f, -1.3f, 0.0f}, { 4.7f, 1.3f, 0.0f}, { 2.0f, 0.0f, 1.9f}};
+  unsigned seed = 12345;
+  auto random = [&seed]( float range) // -range .. range
+    {
+      seed = seed * 1103515245u + 12345u;
+      return range * ( (float)( ( seed >> 8) & 0xffff) / 32768.0f - 1.0f);
+    };
+  for( const auto &g : geometry)
+    {
+      D_GNSS_baseline_t baseline;
+      baseline.configure( g[0], g[1], g[2]);
+      float max_error = 0.0f;
+      for( unsigned k = 0; k < 2000; ++k)
+	{
+	  float roll = random( 1.2f), pitch = random( 0.6f), yaw = random( 3.1f);
+	  quaternion<float> q;
+	  q.from_euler( roll, pitch, yaw);
+	  float3matrix body2nav;
+	  q.get_rotation_matrix( body2nav);
+	  float3vector b_nav = body2nav * baseline.get_body();
+	  if( SQR( b_nav[0]) + SQR( b_nav[1]) < 0.02f)
+	    continue; // close to vertical
+	  float heading = ATAN2( b_nav[1], b_nav[0]);
+	  float error = baseline.yaw_from_heading( heading, roll, pitch) - yaw;
+	  if( error > M_PI_F)
+	    error -= 2.0f * M_PI_F;
+	  if( error < -M_PI_F)
+	    error += 2.0f * M_PI_F;
+	  if( fabsf( error) > max_error)
+	    max_error = fabsf( error);
+	}
+      char what[100];
+      snprintf( what, sizeof( what), "D-GNSS baseline %+.2f %+.2f %+.2f: yaw from heading exact (max %.5f deg)",
+		(double)g[0], (double)g[1], (double)g[2], (double)( max_error * 180.0f / M_PI_F));
+      check( max_error < 0.01f * M_PI_F / 180.0f, what);
+    }
+  D_GNSS_baseline_t behind;
+  behind.configure( -4.7f, -1.3f, 0.0f);
+  check( behind.get_body()[0] < -0.9f && behind.get_body()[2] < -0.2f, "D-GNSS baseline: negative baselength = secondary antenna behind");
+  D_GNSS_baseline_t unset;
+  unset.configure( 0.0f, 0.0f, 0.0f);
+  check( unset.get_body()[0] == 1.0f, "D-GNSS baseline: not configured = straight ahead");
+}
+
 int main( void)
 {
   test_eeprom_file_system();
@@ -791,6 +841,7 @@ int main( void)
   test_organizer_supplementary_data();
   test_static_pressure_error();
   test_air_density_rls();
+  test_D_GNSS_baseline();
 
   printf( "%u checks, %u failed\n", checks, failures);
   return failures == 0 ? 0 : 1;
