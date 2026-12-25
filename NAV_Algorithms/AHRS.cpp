@@ -135,8 +135,7 @@ AHRS_type::AHRS_type (float sampling_time)
   turn_rate_averager( ANGLE_F_BY_FS),
   G_load_averager(     G_LOAD_F_BY_FS),
   magnetic_disturbance_averager( 0.001f),
-  antenna_DOWN_correction(  configuration( ANT_SLAVE_DOWN)  / configuration( ANT_BASELENGTH)),
-  antenna_RIGHT_correction( configuration( ANT_SLAVE_RIGHT) / configuration( ANT_BASELENGTH)),
+  D_GNSS_baseline(),
   heading_difference_AHRS_DGNSS(0.0f),
   cross_acc_correction(0.0f),
   magnetic_control_gain(1.0f),
@@ -149,6 +148,7 @@ AHRS_type::AHRS_type (float sampling_time)
   TAS_diff( 1.0f, 0.01f)
 {
   update_magnetic_loop_gain(); // adapt to magnetic inclination
+  tune(); // D-GNSS antenna geometry
 
   GNSS_delay_compensation.set_used_length(
       configuration(GNSS_CONFIGURATION) > GNSS_M9N
@@ -158,8 +158,8 @@ AHRS_type::AHRS_type (float sampling_time)
 
 void AHRS_type::tune( void)
 {
-  antenna_DOWN_correction = configuration( ANT_SLAVE_DOWN)  / configuration( ANT_BASELENGTH);
-  antenna_RIGHT_correction = configuration( ANT_SLAVE_RIGHT) / configuration( ANT_BASELENGTH);
+  D_GNSS_baseline.configure( configuration( ANT_BASELENGTH),
+			     configuration( ANT_SLAVE_DOWN), configuration( ANT_SLAVE_RIGHT));
 }
 
 void
@@ -248,9 +248,8 @@ void AHRS_type::update_diff_GNSS (
   float GNSS_heading)
 {
   float3vector nav_acceleration = body2nav * acc;
-  float heading_gnss_work = GNSS_heading	// correct for antenna alignment
-      + antenna_DOWN_correction  * SIN (euler.roll)
-      - antenna_RIGHT_correction * COS (euler.roll);
+  // correct for the antenna alignment, exact for any antenna geometry
+  float heading_gnss_work = D_GNSS_baseline.yaw_from_heading( GNSS_heading, euler.roll, euler.pitch);
 
   if( heading_source_changed)
     {

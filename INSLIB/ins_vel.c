@@ -22,6 +22,13 @@
 #define N  INS_VEL_UNKNOWNS
 #define NR 18 /* noise inputs: acc, gyr, acc-bias RW, gyr-bias RW, extra vel, extra rpy */
 
+/* Baseline azimuth (yaw_baseline_body set): 1 = full Jacobian, the azimuth also
+   corrects roll / pitch; 0 = yaw-only update (roll / pitch columns zeroed, as
+   for the magnetometer), the predicted azimuth still uses the full geometry. */
+#ifndef INS_VEL_BASELINE_TILT_UPDATE
+#define INS_VEL_BASELINE_TILT_UPDATE 0
+#endif
+
 /* kalman_udu_predict() sizes its scratchpads from KALMAN_MAX_STATE_SIZE /
    KALMAN_MAX_NOISE_SIZE. When the build lowers them to save stack, make a
    too-small value a build error instead of an out-of-bounds write
@@ -398,6 +405,31 @@ static void fuse_yaw(ins_vel_t* f, const ins_vel_measurements_t* m)
         return;
     }
     ins_quat_to_rotmat(q, R);
+
+    const float* bb = m->yaw_baseline_body;
+    if (sq(bb[0]) + sq(bb[1]) + sq(bb[2]) > 0.0f)
+    {
+        /* Azimuth of a body-frame baseline b: h = atan2(E, N) of b_n = R b.
+           With R_nominal = (I + [d]_x) R_true, b_n changes by d x b_n, so
+           dh = (-b_N b_D d_N - b_E b_D d_E + rho^2 d_D) / rho^2, rho^2 = b_N^2 + b_E^2. */
+        float bn[3];
+        mat3_mul_vec3(R, bb, bn);
+        const float rho2 = sq(bn[0]) + sq(bn[1]);
+        /* azimuth ill-defined for a (nearly) vertical baseline: elevation > ~82 deg */
+        if (rho2 < 0.02f * (rho2 + sq(bn[2]))) { return; }
+
+        float z  = ins_angle_diff(atan2f(bn[1], bn[0]), m->yaw.yaw_rad);
+        float Rm = sq(m->yaw.stddev_rad);
+        float Ht[N];
+        memset(Ht, 0, sizeof(Ht));
+#if INS_VEL_BASELINE_TILT_UPDATE
+        Ht[INS_VEL_IDX_RPY + 0] = -bn[0] * bn[2] / rho2;
+        Ht[INS_VEL_IDX_RPY + 1] = -bn[1] * bn[2] / rho2;
+#endif
+        Ht[INS_VEL_IDX_RPY + 2] = 1.0f;
+        (void)fuse(f, &z, &Rm, Ht, 1, f->cfg.chi2_threshold, 1);
+        return;
+    }
 
     /* yaw is ill-defined near pitch = +/-90 deg */
     const float sp = -MAT_ELEM(R, 2, 0, 3, 3);

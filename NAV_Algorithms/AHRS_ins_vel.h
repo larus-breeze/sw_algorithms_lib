@@ -26,6 +26,7 @@
 #include "AHRS.h"
 #include "GNSS.h"
 #include "ins_vel.h"
+#include "D_GNSS_baseline.h"
 
 //! Kalman-filter AHRS (velocity, attitude, IMU biases) with the same
 //! interface as AHRS_type for everything the navigator uses, so it can serve
@@ -138,8 +139,7 @@ private:
   unsigned heading_mismatch_counter; //!< consecutive GNSS epochs with D-GNSS heading disagreement
   unsigned heading_realignments;     //!< restarts at the D-GNSS heading
   bool D_GNSS_heading_aligned;       //!< heading taken from D-GNSS since the last restart
-  float antenna_DOWN_correction;  //!< slave antenna lower / DGNSS base length
-  float antenna_RIGHT_correction; //!< slave antenna more right / DGNSS base length
+  D_GNSS_baseline_t D_GNSS_baseline; //!< antenna geometry, see D_GNSS_baseline.h
   float field_strength;		  //!< |expected NAV induction|
   float magnetic_n_normalized[3];
   float3vector expected_nav_induction;
