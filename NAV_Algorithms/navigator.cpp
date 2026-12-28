@@ -384,7 +384,6 @@ bool navigator_t::update_at_10Hz ()
 	atmosphere.air_density_metering(
 	    air_pressure_resampler_100Hz_10Hz.get_output(),
 	    variometer.get_filtered_GNSS_altitude(),
-	    IAS,
 	    pitot_pressure,
 	    variometer.get_vario_uncompensated_GNSS());
     }

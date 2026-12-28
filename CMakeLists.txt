@@ -4,7 +4,6 @@ set(SOURCE_FILES
     Generic_Algorithms/microphone_analysis.cpp
     Generic_Algorithms/serial_io.cpp
     NAV_Algorithms/AHRS.cpp
-    NAV_Algorithms/air_density_observer.cpp
     NAV_Algorithms/atmosphere.cpp
     NAV_Algorithms/earth_induction_model.cpp
     NAV_Algorithms/KalmanVario.cpp
@@ -47,7 +46,6 @@ set(HEADER_FILES
     Generic_Algorithms/trigger.h
     Generic_Algorithms/vector.h
     NAV_Algorithms/AHRS.h
-    NAV_Algorithms/air_density_observer.h
     NAV_Algorithms/airborne_detector.h
     NAV_Algorithms/atmosphere.h
     NAV_Algorithms/compass_calibration.h

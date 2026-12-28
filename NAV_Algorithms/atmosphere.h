@@ -29,7 +29,6 @@
 #include "embedded_math.h"
 #include "system_configuration.h"
 #include "NAV_tuning_parameters.h"
-#include <air_density_observer.h>
 #include "air_density_rls.h"
 #include "signal_flight_event.h"
 
@@ -42,11 +41,8 @@
 #define DENSITY_MODEL_TIME_CONSTANT	60.0f // seconds
 #define DENSITY_MODEL_IIR_FACTOR	( 0.1f / DENSITY_MODEL_TIME_CONSTANT)
 
-/*! density measurement: 0 = least-square fits over altitude windows (stage 1) and density over altitude (stage 2),
- *  1 = online fit of the static pressure over the whole flight (air_density_rls.h, includes c * q and lag) */
-#ifndef AIR_DENSITY_RLS
-#define AIR_DENSITY_RLS 1
-#endif
+/*! density measurement: online fit of the static pressure over the whole flight
+ *  (air_density_rls.h, includes c * q and lag) */
 //! the density model is extrapolated with the standard atmosphere shape beyond the fitted altitude range +- this
 #define DENSITY_MODEL_EXTRAPOLATION	300.0f // m
 
@@ -66,19 +62,14 @@ public:
   atmosphere_t( float p_abs)
   :
     pressure ( p_abs),
-    density_correction_factor( ONE),
     density_offset( ZERO),
     density_slope( ZERO),
-    density_correction_target( ONE),
     density_offset_target( ZERO),
     density_slope_target( ZERO),
     linear_density_model_target_available( false),
     linear_density_model_active( false),
     GNSS_altitude_based_density_available(false),
     GNSS_altitude_based_density(1.2255f),
-    weight_sum(0.0f),
-    density_measurement_number(0),
-    density_factor_weighed_sum(0.0f),
     model_min_altitude( -1e5f),
     model_max_altitude( 1e5f)
   {
@@ -87,17 +78,13 @@ public:
   void update_density( float GNSS_altitude, bool valid)
   {
     // let the model coefficients follow the measurement results
-    density_correction_factor +=
-	( density_correction_target - density_correction_factor) * DENSITY_MODEL_IIR_FACTOR;
-
     if( linear_density_model_target_available)
       {
 	if( ( not linear_density_model_active) and valid)
 	  {
-	    // start the linear model as the tangent of the present model at the present altitude: no step
-	    density_slope  = density_correction_factor * get_std_density_derivative( GNSS_altitude);
-	    density_offset = density_correction_factor * get_std_density( GNSS_altitude)
-			     - density_slope * GNSS_altitude;
+	    // start the linear model as the tangent of the standard atmosphere at the present altitude: no step
+	    density_slope  = get_std_density_derivative( GNSS_altitude);
+	    density_offset = get_std_density( GNSS_altitude) - density_slope * GNSS_altitude;
 	    linear_density_model_active = true;
 	  }
 	if( linear_density_model_active)
@@ -122,7 +109,7 @@ public:
 	  }
 	else
 	  {
-	    GNSS_altitude_based_density = get_std_density( GNSS_altitude) * density_correction_factor;
+	    GNSS_altitude_based_density = get_std_density( GNSS_altitude);
 	  }
 	GNSS_altitude_based_density_available = true;
       }
@@ -131,10 +118,8 @@ public:
   }
   void initialize( float altitude)
   {
-    air_density_observer.initialize(altitude);
-#if AIR_DENSITY_RLS
+    (void)altitude;
     air_density_rls.reset();
-#endif
   }
   void set_pressure( float p_abs)
   {
@@ -165,7 +150,7 @@ public:
     if( GNSS_altitude_based_density_available)
       return GNSS_altitude_based_density;
     else
-      return  (1.0496346613e-5f * pressure + 0.1671546011f) * density_correction_factor;
+      return  1.0496346613e-5f * pressure + 0.1671546011f;
   }
   float get_negative_pressure_altitude( void) const
   {
@@ -182,10 +167,8 @@ public:
   }
 
   //! call at 10 Hz when airborne with GNSS fix
-  void air_density_metering (float pressure, float MSL_altitude, float IAS, float dynamic_pressure, float climb_rate)
+  void air_density_metering (float pressure, float MSL_altitude, float dynamic_pressure, float climb_rate)
   {
-#if AIR_DENSITY_RLS
-    (void)IAS;
     bool new_model = air_density_rls.update( pressure, MSL_altitude, dynamic_pressure, climb_rate);
     if( air_density_rls.is_available())
       {
@@ -202,27 +185,6 @@ public:
 	  signal_logger_event( AIR_DENSITY_MODIFIED | 0x300);
 	linear_density_model_target_available = true;
       }
-#else
-    (void)dynamic_pressure;
-    (void)climb_rate;
-    air_data_result result = air_density_observer.feed_metering ( pressure, MSL_altitude, IAS);
-    if (result.valid)
-      {
-	// new targets only, update_density() lets the model in use follow smoothly
-	if( result.density_slope != ZERO) // we have at least three density measurements
-	  {
-	    density_offset_target = result.density_offset;
-	    density_slope_target = result.density_slope;
-	    linear_density_model_target_available = true;
-	    signal_logger_event( AIR_DENSITY_MODIFIED | 0x200);
-	  }
-	else
-	  {
-	    density_correction_target = result.density_correction;
-	    signal_logger_event( AIR_DENSITY_MODIFIED | 0x100);
-	  }
-      }
-#endif
   }
 
 private:
@@ -232,24 +194,15 @@ private:
       float humidity, float pressure, float temperature);
   float calculateSaturationVaporPressure(float temp);
   float pressure;
-  float density_correction_factor;	//!< in use, follows density_correction_target
   float density_offset;			//!< in use, follows density_offset_target
   float density_slope;			//!< in use, follows density_slope_target
-  float density_correction_target;	//!< latest measurement result
   float density_offset_target;		//!< latest density over altitude fit
   float density_slope_target;		//!< latest density over altitude fit
   bool linear_density_model_target_available;
   bool linear_density_model_active;
-  air_density_observer_t air_density_observer;
-#if AIR_DENSITY_RLS
   air_density_rls_t air_density_rls;
-#endif
   bool GNSS_altitude_based_density_available;
   float GNSS_altitude_based_density;
-  air_data_result first_result;
-  float weight_sum;
-  uint8_t density_measurement_number;
-  float density_factor_weighed_sum;
   float model_min_altitude;	//!< density model: fitted altitude range - extrapolation margin
   float model_max_altitude;
 };
