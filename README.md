@@ -11,14 +11,14 @@ The algorithms include:
 - A **Kalman-filter** fusioning altitude, vertical speed and vertical acceleration for an **ultra-fast variometer**
 - A **GNSS / INS-based speed-compensation** for the variometer
 - A **D-GNSS-based satellite-compass** with sub-degree accuracy (optional)
-- A self-calibrating **3d magnetic compass** using a worldwide NOAA magnetic induction model
+- A self-calibrating **3d magnetic compass** using JNZ's **worldwide NOAA magnetic induction model**
 - **Air-density measurement** by observing pressure over GNSS-altitude 
 - **NMEA-stream output** for flight-management systems like [XCsoar](https://github.com/XCSoar/)
-- Output of application-specific data to a **CAN-bus** to feed cockpit-instruments 
+- In- and output of application-specific data using **CAN-bus** to feed cockpit-instruments and for extra sensors
+
+We use a set of **Kalman Filter Algorithms** adopted from [INSLIB](https://github.com/jnz/INSLIB) (Thanks to Prof. Dr. Jan Zwiener )
 
 The sensor output as a set of NMEA sentences ist defined in our subproject [larus-NMEA-protocol](https://github.com/larus-breeze/doc_larus/blob/master/documentation/Larus_NMEA_Protocol.md)
-
-To get an idea about the software structure and the algorithms used you may want to browse the [Doxygen-generated documentation of the library.](https://schaefer.eit.h-da.de/Larus_SIL)
 
 # This library is designed to be imported into another project via a .gitmodules file.
 
