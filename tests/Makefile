@@ -5,10 +5,15 @@
 #   make target-compile  compile every library source with the firmware compiler flags
 #
 # OPT selects the optimization level for the target (default -O3, like the Release build).
+# CONFIG selects the library configuration (#206):
+#   default   the defaults of the library headers
+#   firmware  as the sensor firmware and the SIL build the library
+#             (sw_sensor sw_stm32/Core/Inc/system_configuration.h)
 
 LIB      := ..
-BUILD    := build
 OPT      ?= -O3
+CONFIG   ?= default
+BUILD    := build/$(CONFIG)
 
 INCLUDES := -Istubs -I$(LIB)/Generic_Algorithms -I$(LIB)/NAV_Algorithms \
             -I$(LIB)/Output_Formatter -I$(LIB)/Persistent_Data -I$(LIB)/ARM_math \
@@ -29,6 +34,15 @@ TEST_SOURCES := test_regression.cpp $(LIB)/Output_Formatter/ascii_support.cpp \
 # INSLIB C sources needed by the tested library parts
 INSLIB_SOURCES := $(LIB)/INSLIB/kalman_udu.c $(LIB)/INSLIB/linalg.c $(LIB)/INSLIB/miniblas.c \
                   $(LIB)/INSLIB/magnetic_model.c
+
+ifeq ($(CONFIG),firmware)
+# the firmware's main AHRS is AHRS_ins_vel_t (INSLIB ins_vel)
+CONFIG_DEFINES := -DINS_VEL_2ND_AHRS=1 -DINS_VEL_MAIN_AHRS=1 -DSUPPORT_D_GNSS_ACCURACY=1
+INSLIB_SOURCES += $(LIB)/INSLIB/ins_vel.c $(LIB)/INSLIB/geodetic_toolbox.c
+else ifneq ($(CONFIG),default)
+$(error CONFIG must be default or firmware)
+endif
+DEFINES  += $(CONFIG_DEFINES)
 
 # language standards and flags as in sw_sensor's release builds (see its README, "Release toolchain")
 CXXSTD   := -std=gnu++14 -fno-exceptions -fno-rtti
@@ -66,7 +80,7 @@ target-compile:
 	mkdir -p $(BUILD)/objects
 	@for f in $(LIB_SOURCES); do \
 	  echo "$$f"; \
-	  $(TARGET_PREFIX)g++ $(TARGET_FLAGS) $(OPT) $(CXXSTD) $(INCLUDES) -c $$f -o $(BUILD)/objects/$$(basename $$f).o || exit 1; \
+	  $(TARGET_PREFIX)g++ $(TARGET_FLAGS) $(OPT) $(CXXSTD) $(CONFIG_DEFINES) $(INCLUDES) -c $$f -o $(BUILD)/objects/$$(basename $$f).o || exit 1; \
 	done
 	@for f in $(ARM_MATH_SOURCES) $(INSLIB_SOURCES); do \
 	  echo "$$f"; \
@@ -74,4 +88,4 @@ target-compile:
 	done
 
 clean:
-	rm -rf $(BUILD)
+	rm -rf build
