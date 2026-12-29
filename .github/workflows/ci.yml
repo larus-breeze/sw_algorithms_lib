@@ -4,6 +4,8 @@ name: CI
 #  - on the host (like the SIL, sw_tools/sensor_data_analyzer)
 #  - for the sensor's Cortex-M4F (STM32F407) with the firmware's compiler flags,
 #    executed in QEMU (machine mps2-an386, Cortex-M4F)
+# CONFIG=firmware builds the library as the firmware and the SIL do, with
+# AHRS_ins_vel_t as the main AHRS (#206). The library defaults run on the host only.
 #
 # Toolchain: Arm GNU Toolchain 14.3.rel1, the upstream of "GNU Tools for STM32
 # 14.3.rel1" in STM32CubeIDE 2.2.0, sw_sensor's release toolchain.
@@ -33,6 +35,13 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build and run tests
         run: make -C tests host
+
+  host-firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run tests (firmware configuration)
+        run: make -C tests host CONFIG=firmware
 
   cortex-m4f:
     runs-on: ubuntu-24.04
@@ -90,7 +99,7 @@ jobs:
           fi
 
       - name: Compile all library sources for Cortex-M4F
-        run: make -C tests target-compile OPT=${{ matrix.opt }}
+        run: make -C tests target-compile OPT=${{ matrix.opt }} CONFIG=firmware
 
       - name: Run tests on Cortex-M4F (QEMU)
-        run: make -C tests target OPT=${{ matrix.opt }}
+        run: make -C tests target OPT=${{ matrix.opt }} CONFIG=firmware
