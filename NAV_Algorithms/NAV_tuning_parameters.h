@@ -52,6 +52,15 @@
 #define D_GNSS_RESTART_HEADING_STDDEV	(2.0f * M_PI_F / 180.0f)
 #define SINGLE_GNSS_DELAY		7  // M9N velocity latency measured 60..70 ms (vertical) on three aircraft
 #define MAX_GNSS_DELAY			30
+// correct the GNSS delays epoch by epoch with the IMU time stamps, see GNSS_delay.h. 0: fixed delays
+#ifndef GNSS_DELAY_FROM_TIMESTAMP
+#define GNSS_DELAY_FROM_TIMESTAMP	1
+#endif
+// IMU time stamp - epoch time: the firmware sets the clock 8 ms ahead of the epoch at its reception
+// (GNSS_PACKET_DELAY_MS), and the epoch waits 5 ms on average for the next IMU sample
+#define GNSS_CLOCK_AGE_MEAN_MS		13
+#define GNSS_CLOCK_AGE_MIN_MS		1	// outside of these limits: clock not synchronized
+#define GNSS_CLOCK_AGE_MAX_MS		60
 #define MINIMUM_HORIZONTAL_ACCELERATION_AHRS 1.5f
 
 #define MAG_CALIBRATION_LETHARGY	0.75f

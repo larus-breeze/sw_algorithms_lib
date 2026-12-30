@@ -120,6 +120,7 @@ public:
 	 GNSS_heading(),
 	 GNSS_negative_altitude( ZERO),
 	 GNSS_fix_type( ),
+	 GNSS_delay_deviation( 0),
 	 GNSS_type( (GNSS_configuration_t)round( configuration( GNSS_CONFIGURATION))),
 	 vario_integrator( SLOW_SAMPLING_TIME / configuration( VARIO_INT_TC) ),
 	 TAS_averager(1.0f / 1.0f / 100.0f),
@@ -373,7 +374,8 @@ public:
        * to be called @ 50 .. 100 Hz (GNSS-dependent)
        * set new position fix etc.
        */
-  void update_GNSS_data( const D_GNSS_coordinates_t &coordinates);
+  //! @param delay_deviation_ms	age of this epoch - configured GNSS delay, see GNSS_delay.h
+  void update_GNSS_data( const D_GNSS_coordinates_t &coordinates, int delay_deviation_ms = 0);
 
   //! receiver accuracy estimates, call before update_GNSS_data()
   void update_GNSS_noise( const GNSS_noise_t &noise)
@@ -476,6 +478,7 @@ private:
   float 		GNSS_heading;
   float 		GNSS_negative_altitude;
   unsigned		GNSS_fix_type;
+  int			GNSS_delay_deviation;	//!< of the latest epoch / ms, see GNSS_delay.h
   GNSS_configuration_t 	GNSS_type;
 
   soaring_flight_averager< float, false> vario_integrator;

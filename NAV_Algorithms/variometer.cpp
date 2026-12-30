@@ -35,7 +35,8 @@ void variometer_t::update_at_100Hz (
     const float3vector &speed_compensator_wind,
     bool GNSS_fix_available,
     bool GNSS_new,
-    float GNSS_speed_accuracy
+    float GNSS_speed_accuracy,
+    int GNSS_delay_deviation_ms
   )
 {
   if( GNSS_fix_available)
@@ -50,7 +51,8 @@ void variometer_t::update_at_100Hz (
   // Runs always: it predicts with the acceleration, fuses GNSS only at new epochs
   // and initializes itself at the first fix
   KalmanVario_GNSS.update( ahrs_acceleration[DOWN], GNSS_new, GNSS_fix_available,
-			   GNSS_negative_altitude, gnss_velocity[DOWN], GNSS_speed_accuracy);
+			   GNSS_negative_altitude, gnss_velocity[DOWN], GNSS_speed_accuracy,
+			   GNSS_delay_deviation_ms);
 
   // cross-fade weight of the active vario
   if( ( GNSS_availability_counter >= GNSS_FIX_USAGE_DELAY) && KalmanVario_GNSS.is_valid())

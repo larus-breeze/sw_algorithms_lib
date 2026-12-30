@@ -94,7 +94,8 @@ public:
 	const float3vector &wind_average,
 	bool GNSS_fix_avaliable,
 	bool GNSS_new,				// new GNSS epoch since the last call
-	float GNSS_speed_accuracy
+	float GNSS_speed_accuracy,
+	int GNSS_delay_deviation_ms = 0		// added to the configured GNSS delay, see GNSS_delay.h
     );
 
     //! pressure vario, call @ 100 Hz; the AHRS signals may come from a GNSS-free AHRS

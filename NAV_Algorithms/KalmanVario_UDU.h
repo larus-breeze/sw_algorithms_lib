@@ -66,9 +66,11 @@ public:
    * @param acceleration_down	vertical specific force in NED incl. gravity (body2nav * acc)
    * @param GNSS_new		a new GNSS epoch has arrived since the last call
    * @param GNSS_fix		GNSS solution valid
+   * @param delay_deviation_ms	added to the GNSS measurement age, for this epoch only
    */
   void update( float acceleration_down, bool GNSS_new, bool GNSS_fix,
-	       float GNSS_negative_altitude, float GNSS_velocity_down, float speed_accuracy);
+	       float GNSS_negative_altitude, float GNSS_velocity_down, float speed_accuracy,
+	       int delay_deviation_ms = 0);
 
   bool is_valid( void) const
   {
@@ -99,7 +101,7 @@ private:
   float d[N];		//!< diagonal covariance factor
   float history[HISTORY][2]; //!< negative altitude and velocity down after each prediction
   unsigned head;	//!< index of the newest history entry
-  unsigned delay_samples;
+  unsigned GNSS_delay_ms;
   unsigned samples_without_fix;
   unsigned altitude_outlier_count;	//!< consecutive GNSS altitudes on the innovation gate ...
   int altitude_outlier_sign;		//!< ... with this residual sign

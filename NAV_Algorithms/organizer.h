@@ -28,6 +28,7 @@
 #include <variometer.h>
 #include "data_structures.h"
 #include "navigator.h"
+#include "GNSS_delay.h"
 #include "earth_induction_model.h"
 #include "sensor_orientation_setup.h"
 #include "system_state.h"
@@ -341,7 +342,7 @@ private:
   //! all that needs to be done when a new data set comes from the GNSS receiver
   void update_GNSS_data( const D_GNSS_coordinates_t &coordinates)
   {
-    navigator.update_GNSS_data( coordinates);
+    navigator.update_GNSS_data( coordinates, GNSS_delay_deviation_ms( IMU_data_timestamp, coordinates));
   }
 
   //! the "FAST" update of the observed properties
