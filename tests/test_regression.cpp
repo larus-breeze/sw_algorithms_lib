@@ -54,7 +54,8 @@ float configuration( EEPROM_PARAMETER_ID id)
 	value = p->default_value;
   return value;
 }
-void signal_logger_event( uint32_t) {}
+static uint32_t last_logger_event = 0; // NO_EVENT
+void signal_logger_event( uint32_t event) { last_logger_event = event; }
 void trigger_compass_calibrator_3D_calculation( bool) {}
 static magnetic_calculation_data_t magnetic_calculation_data;
 compass_calibrator_3D_t compass_calibrator_3D( magnetic_calculation_data);
@@ -781,6 +782,71 @@ static void test_organizer_supplementary_data( void)
   check( observations.static_sensor_temperature == -10.25f, "organizer: sensor temperature updated");
 }
 
+//! compass calibration: a fit is accepted for a sensor with gain * rotation, rejected when the
+//! solution is mirrored or strongly distorted (as from data collected with a wrong attitude)
+static bool compass_calibration_accepted( const float A[3][3], float3vector *residual_check)
+{
+  compass_calibrator_3D_t calibrator( magnetic_calculation_data);
+  const float offset[3] = { 12.0f, -30.0f, 65.0f };
+  for( unsigned i = 0; i < compass_calibrator_3D_t::OBSERVATIONS; ++i)
+    {
+      bool right = i >= compass_calibrator_3D_t::OBSERVATIONS / 2;
+      float heading = ( (float)( i % 20) + 0.5f) / 20.0f * 2.0f * (float)M_PI;
+      float inclination = ( i % 2 ? 50.0f : 75.0f) * (float)M_PI / 180.0f; // banked: the body sees varying dip
+      float3vector expected;
+      expected[0] = 48.0f * cosf( inclination) * cosf( heading);
+      expected[1] = 48.0f * cosf( inclination) * sinf( heading);
+      expected[2] = 48.0f * sinf( inclination);
+      float3vector raw;
+      for( unsigned r = 0; r < 3; ++r)
+	raw[r] = offset[r] + A[r][0] * expected[0] + A[r][1] * expected[1] + A[r][2] * expected[2];
+      calibrator.learn( raw, expected, heading > (float)M_PI ? heading - 2.0f * (float)M_PI : heading, right, 0.01f, 0.0f);
+      if( residual_check && i == 7)
+	*residual_check = expected;
+    }
+  bool accepted = calibrator.calculate();
+  if( accepted && residual_check)
+    {
+      // the calibration must map the raw data of sector 7 back to the expected field
+      float3vector e = *residual_check, raw;
+      for( unsigned r = 0; r < 3; ++r)
+	raw[r] = offset[r] + A[r][0] * e[0] + A[r][1] * e[1] + A[r][2] * e[2];
+      *residual_check = calibrator.calibrate( raw) - e;
+    }
+  return accepted;
+}
+
+static void test_compass_calibration_plausibility( void)
+{
+  // sensor: 1/1.05 microtesla per unit, rotated by 30 deg about down, 10 deg about front
+  const float c30 = cosf( 0.5236f), s30 = sinf( 0.5236f), c10 = cosf( 0.1745f), s10 = sinf( 0.1745f);
+  const float g = 1.05f;
+  const float good[3][3] = { { g * c30, -g * s30 * c10, g * s30 * s10 }, { g * s30, g * c30 * c10, -g * c30 * s10 }, { 0.0f, g * s10, g * c10 } };
+  float3vector residual;
+  check( compass_calibration_accepted( good, &residual), "compass calibration: gain * rotation accepted");
+  check( residual.abs() < 0.01f, "compass calibration: accepted solution reproduces the field");
+
+  float mirrored[3][3], distorted[3][3];
+  for( unsigned r = 0; r < 3; ++r)
+    for( unsigned k = 0; k < 3; ++k)
+      {
+	mirrored[r][k] = ( r == 2 ? -1.0f : 1.0f) * good[r][k];
+	distorted[r][k] = ( r == 0 ? 6.0f : 1.0f) * good[r][k];
+      }
+  last_logger_event = NO_EVENT;
+  check( compass_calibration_accepted( good, 0) && last_logger_event == NO_EVENT, "compass calibration: no debug event when accepted");
+
+  check( ! compass_calibration_accepted( mirrored, 0), "compass calibration: mirrored solution rejected");
+  check( ( last_logger_event & 0xffff) == ( DEBUGGER_DATA | MAG_CALIBRATION_IMPLAUSIBLE << 8)
+	 && (int16_t)( last_logger_event >> 16) < -900, "compass calibration: mirrored -> debug event, isotropy < 0");
+
+  last_logger_event = NO_EVENT;
+  check( ! compass_calibration_accepted( distorted, 0), "compass calibration: distorted solution (6 : 1 : 1) rejected");
+  int16_t logged_isotropy = (int16_t)( last_logger_event >> 16);
+  check( ( last_logger_event & 0xffff) == ( DEBUGGER_DATA | MAG_CALIBRATION_IMPLAUSIBLE << 8)
+	 && logged_isotropy > 0 && logged_isotropy < 250, "compass calibration: distorted -> debug event, 0 < isotropy < 0.25");
+}
+
 //! D-GNSS heading -> yaw for any antenna geometry: the yaw recovered from the azimuth of the
 //! rotated baseline must equal the true yaw, also for a secondary antenna behind the primary
 static void test_D_GNSS_baseline( void)
@@ -987,6 +1053,7 @@ int main( void)
       test_GNSS_delay_deviation();
       test_GNSS_delay_from_timestamps();
     }
+  test_compass_calibration_plausibility();
 
   printf( "%u checks, %u failed\n", checks, failures);
   return failures == 0 ? 0 : 1;

@@ -64,6 +64,9 @@
 #define MINIMUM_HORIZONTAL_ACCELERATION_AHRS 1.5f
 
 #define MAG_CALIBRATION_LETHARGY	0.75f
+// compass calibration solutions below are rejected (1 = gain * rotation): 883 good ones >= 0.43,
+// solutions from data collected with a wrong attitude ~0 or mirrored (< 0)
+#define MAG_CALIBRATION_MIN_ISOTROPY	0.25f
 #define EARTH_INDUCTION_AVERAGE		50.0f // Microtesla
 #define MAX_EXPECTED_INDUCTION_SLOPE	(1.1f * EARTH_INDUCTION_AVERAGE)
 #define MAX_VELOCITY_ERROR_GNSS_M9N 	0.35f	// A M9N-GNSS shall be < 0.35m/s with a good reception

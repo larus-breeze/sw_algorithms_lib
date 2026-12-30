@@ -33,9 +33,13 @@ typedef enum
   CAN_BUS_OK,		// CAN link (back) up, frames get through: value = seconds since
 			// CAN_BUS_ERROR (capped at 0x7fff), 0 = first time after power-up
   NMEA_TO_CAN,		// gateway: $PLARS,H / $g setting from NMEA put on CAN,
-  CAN_TO_NMEA		// gateway: CAN setting sent as $PLARS,L to NMEA,
+  CAN_TO_NMEA,		// gateway: CAN setting sent as $PLARS,L to NMEA,
 			// value of both: see parameter_log_value() (parameter_setting.h),
 			// logged only if changed (per parameter and direction)
+  MAG_CALIBRATION_IMPLAUSIBLE // compass calibration result rejected by the plausibility check,
+			// the calibration in use is kept: value = isotropy * 1000 (1000 = gain * rotation),
+			// negative if mirrored (determinant <= 0), -32768 if not finite.
+			// The (EXT_)MAG_CALIBRATION_DONE event that follows tells which magnetometer.
 } debug_points;
 
 void signal_logger_event( uint32_t event);

@@ -107,6 +107,7 @@ float3vector calibrate( const float3vector &induction);
   }
 
 private:
+  static float transfer_matrix_isotropy( const computation_float_type p[AXES][PARAMETERS]);
   enum calibration_status_t { CALIBRATION_INVALID, USING_ORIENTATION_DEFAULTS, INITIAL, REGULAR};
   int buffer_used_for_calibration;
   unsigned populated_sectors;

@@ -27,12 +27,45 @@
 #include <matrix_functions.h>
 #include "compass_calibrator_3D.h"
 #include "NAV_tuning_parameters.h"
+#include "signal_flight_event.h"
 
 #if PRINT_3D_MAG_PARAMETERS
 #include "stdio.h"
 #endif
 
 ROM float RECIP_SECTOR_SIZE = compass_calibrator_3D_t::OBSERVATIONS / M_PI_F / TWO / TWO;
+
+//! A real sensor maps the field by about gain * rotation: all singular values of the 3x3 transfer
+//! matrix similar, determinant > 0. Data collected with a wrong attitude can give a solution that
+//! fits the samples but is distorted or mirrored, see documentation/compass_calibration_plausibility.md.
+//! isotropy = 27 det^2 / ||M||_F^6: 1 for gain * rotation, 0.4 for singular values 2.6 : 2.6 : 1.
+//! @return the isotropy, negative if mirrored (det <= 0), NaN for a degenerate matrix
+float compass_calibrator_3D_t::transfer_matrix_isotropy( const computation_float_type p[AXES][PARAMETERS])
+{
+  // p[axis][0] is the offset, p[axis][1..3] the matrix row
+  float det =
+        p[0][1] * ( p[1][2] * p[2][3] - p[1][3] * p[2][2])
+      - p[0][2] * ( p[1][1] * p[2][3] - p[1][3] * p[2][1])
+      + p[0][3] * ( p[1][1] * p[2][2] - p[1][2] * p[2][1]);
+
+  float frobenius_squared = ZERO;
+  for( unsigned axis = 0; axis < AXES; ++axis)
+    for( unsigned k = 1; k < PARAMETERS; ++k)
+      frobenius_squared += SQR( p[axis][k]);
+
+  // normalized by the gain: no overflow / underflow for any sensor unit
+  float recip = ONE / frobenius_squared;
+  float isotropy = 27.0f * SQR( det * recip) * recip;
+  return ( det > ZERO) ? isotropy : -isotropy;
+}
+
+//! debug event value for MAG_CALIBRATION_IMPLAUSIBLE: isotropy * 1000, -32768 if not finite
+static int16_t isotropy_log_value( float isotropy)
+{
+  if( not ( ( isotropy >= -2.0f) and ( isotropy <= 2.0f))) // also NaN
+    return -32768;
+  return (int16_t)( isotropy * 1000.0f + ( isotropy < ZERO ? -0.5f : 0.5f));
+}
 
 bool compass_calibrator_3D_t::learn (
     const float3vector &observed_induction,
@@ -176,18 +209,27 @@ bool compass_calibrator_3D_t::calculate( void)
 	  start_learning(); // discard data
 	  return false;
 	}
+    }
 
-      if(
-	  not ((mag_disturbance_sum / OBSERVATIONS) > MAGNETIC_DISTURBANCE_ACCEPTABLE) // not obviously bad calibration in use
-	  and
-	  ( ( calibration_status == INITIAL) or ( calibration_status == REGULAR) ) // having at least one old parameter set
-	)
-	{
-	  // we have old and new good calibration data, so we go for IIR averaging all the values
-	  unsigned other_buffer = next_buffer == 0 ? 1 : 0;
-	  for( unsigned k=0; k < PARAMETERS; ++k)
-	    c[next_buffer][axis][k] = (ONE - MAG_CALIBRATION_LETHARGY) * c[next_buffer][axis][k] + MAG_CALIBRATION_LETHARGY * c[other_buffer][axis][k];
-	}
+  float isotropy = transfer_matrix_isotropy( c[next_buffer]);
+  if( not ( isotropy > MAG_CALIBRATION_MIN_ISOTROPY)) // also NaN
+    {
+      signal_debug_event( MAG_CALIBRATION_IMPLAUSIBLE, isotropy_log_value( isotropy));
+      start_learning(); // discard data, keep the calibration in use
+      return false;
+    }
+
+  if(
+      not ((mag_disturbance_sum / OBSERVATIONS) > MAGNETIC_DISTURBANCE_ACCEPTABLE) // not obviously bad calibration in use
+      and
+      ( ( calibration_status == INITIAL) or ( calibration_status == REGULAR) ) // having at least one old parameter set
+    )
+    {
+      // we have old and new good calibration data, so we go for IIR averaging all the values
+      unsigned other_buffer = next_buffer == 0 ? 1 : 0;
+      for( unsigned axis = 0; axis < AXES; ++axis)
+	for( unsigned k=0; k < PARAMETERS; ++k)
+	  c[next_buffer][axis][k] = (ONE - MAG_CALIBRATION_LETHARGY) * c[next_buffer][axis][k] + MAG_CALIBRATION_LETHARGY * c[other_buffer][axis][k];
     }
 
   switch( calibration_status)
