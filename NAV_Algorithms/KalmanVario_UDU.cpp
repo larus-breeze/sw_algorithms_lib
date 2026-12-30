@@ -49,7 +49,7 @@ KalmanVario_UDU_t::KalmanVario_UDU_t( const config_t &configuration)
     d{ 0.0f },
     history{ { 0.0f } },
     head( 0),
-    delay_samples( 8),
+    GNSS_delay_ms( 80),
     samples_without_fix( 0),
     altitude_outlier_count( 0),
     altitude_outlier_sign( 0),
@@ -60,12 +60,7 @@ KalmanVario_UDU_t::KalmanVario_UDU_t( const config_t &configuration)
 
 void KalmanVario_UDU_t::set_GNSS_delay_ms( unsigned delay_ms)
 {
-  unsigned samples = (delay_ms + 5) / 10;
-  if( samples < 1)
-    samples = 1;
-  if( samples > HISTORY - 1)
-    samples = HISTORY - 1;
-  delay_samples = samples;
+  GNSS_delay_ms = delay_ms;
 }
 
 void KalmanVario_UDU_t::initialize( float negative_altitude, float velocity_down)
@@ -152,7 +147,8 @@ bool KalmanVario_UDU_t::fuse( unsigned index, float residual, float variance)
 }
 
 void KalmanVario_UDU_t::update( float acceleration_down, bool GNSS_new, bool GNSS_fix,
-				float GNSS_negative_altitude, float GNSS_velocity_down, float speed_accuracy)
+				float GNSS_negative_altitude, float GNSS_velocity_down, float speed_accuracy,
+				int delay_deviation_ms)
 {
   if( GNSS_fix)
     samples_without_fix = 0;
@@ -186,7 +182,22 @@ void KalmanVario_UDU_t::update( float acceleration_down, bool GNSS_new, bool GNS
   if( GNSS_new and GNSS_fix)
     {
       // residuals against the state at the time of validity of the measurement
-      const unsigned then = (head + HISTORY - delay_samples) % HISTORY;
+      // interpolated between the 100 Hz samples
+      int delay_ms = (int)GNSS_delay_ms + delay_deviation_ms;
+      if( delay_ms < 10)
+	delay_ms = 10;
+      if( delay_ms > (HISTORY - 1) * 10)
+	delay_ms = (HISTORY - 1) * 10;
+      const unsigned later = (head + HISTORY - delay_ms / 10) % HISTORY;
+      float altitude_then = history[later][0];
+      float velocity_then = history[later][1];
+      if( delay_ms % 10 != 0)
+	{
+	  const unsigned earlier = (later + HISTORY - 1) % HISTORY;
+	  const float weight = 0.1f * (float)( delay_ms % 10);
+	  altitude_then += weight * ( history[earlier][0] - altitude_then);
+	  velocity_then += weight * ( history[earlier][1] - velocity_then);
+	}
       float velocity_stddev = config.velocity_stddev_factor * speed_accuracy;
       if( not ( velocity_stddev > config.velocity_stddev_min)) // also catches NaN
 	velocity_stddev = config.velocity_stddev_min;
@@ -194,9 +205,9 @@ void KalmanVario_UDU_t::update( float acceleration_down, bool GNSS_new, bool GNS
       // the error is assumed constant over the delay: a correction of the present state
       // by the first fusion also applies to the past state of the second one
       const float altitude_before = x[NEGATIVE_ALTITUDE];
-      fuse( VELOCITY_DOWN, GNSS_velocity_down - history[then][1], SQR( velocity_stddev));
+      fuse( VELOCITY_DOWN, GNSS_velocity_down - velocity_then, SQR( velocity_stddev));
       const float altitude_residual =
-	  GNSS_negative_altitude - history[then][0] - (x[NEGATIVE_ALTITUDE] - altitude_before);
+	  GNSS_negative_altitude - altitude_then - (x[NEGATIVE_ALTITUDE] - altitude_before);
       const float altitude_before_fusion = x[NEGATIVE_ALTITUDE];
       if( fuse( NEGATIVE_ALTITUDE, altitude_residual, SQR( config.altitude_stddev)))
 	{

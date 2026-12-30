@@ -304,7 +304,8 @@ void AHRS_ins_vel_t::update (
     bool GNSS_velocity_new,
     float GNSS_heading,
     bool GNSS_heading_valid,
-    bool zero_velocity)
+    bool zero_velocity,
+    int GNSS_delay_deviation_ms)
 {
   time_us += SAMPLE_TIME_US;
 
@@ -394,7 +395,7 @@ void AHRS_ins_vel_t::update (
 	  m.gnss_vel.Qll_ned[0] = SQR( sacc);
 	  m.gnss_vel.Qll_ned[4] = SQR( sacc);
 	  m.gnss_vel.Qll_ned[8] = SQR( vertical_ratio * sacc);
-	  m.gnss_delay_ms = GNSS_velocity_delay_ms;
+	  m.gnss_delay_ms = GNSS_velocity_delay_ms + GNSS_delay_deviation_ms;
 	}
 
 #if ! DISABLE_SAT_COMPASS
@@ -407,7 +408,7 @@ void AHRS_ins_vel_t::update (
 	    m.yaw_baseline_body[i] = D_GNSS_baseline.get_body()[i];
 	  m.yaw.stddev_rad = GNSS_noise.heading_acc > MIN_GNSS_HEADING_ACC
 	      ? GNSS_noise.heading_acc : MIN_GNSS_HEADING_ACC;
-	  m.yaw_delay_ms = GNSS_heading_delay_ms;
+	  m.yaw_delay_ms = GNSS_heading_delay_ms + GNSS_delay_deviation_ms;
 	}
 #endif
 

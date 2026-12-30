@@ -189,7 +189,8 @@ void navigator_t::update_at_100Hz (
       GNSS_velocity_new,
       GNSS_heading,
       GNSS_fix_type == (SAT_FIX | SAT_HEADING),
-      standing_still);
+      standing_still,
+      GNSS_delay_deviation);
   GNSS_velocity_new = false;
 #else
   ahrs_magnetic.update(
@@ -236,7 +237,8 @@ void navigator_t::update_at_100Hz (
       speed_compensator_wind,
       (GNSS_fix_type != 0),
       GNSS_new_for_vario,
-      GNSS_speed_accuracy
+      GNSS_speed_accuracy,
+      GNSS_delay_deviation
       );
   GNSS_new_for_vario = false;
 
@@ -283,8 +285,9 @@ void navigator_t::update_at_100Hz (
   }
 }
 
-void navigator_t::update_GNSS_data (const D_GNSS_coordinates_t &coordinates)
+void navigator_t::update_GNSS_data (const D_GNSS_coordinates_t &coordinates, int delay_deviation_ms)
 {
+  GNSS_delay_deviation = delay_deviation_ms;
   GNSS_fix_type = coordinates.sat_fix_type & 0x03;
 
   if ((coordinates.sat_fix_type & 0x03) == SAT_FIX_NONE) // presently no GNSS fix

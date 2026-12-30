@@ -84,7 +84,8 @@ public:
       bool GNSS_velocity_new,
       float GNSS_heading,
       bool GNSS_heading_valid,
-      bool zero_velocity);
+      bool zero_velocity,
+      int GNSS_delay_deviation_ms = 0);	//!< added to the configured GNSS delays, see GNSS_delay.h
 
   eulerangle<ftype> get_euler (void) const { return euler; }
   quaternion<ftype> get_attitude (void) const { return attitude; }

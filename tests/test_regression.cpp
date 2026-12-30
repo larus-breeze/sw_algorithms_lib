@@ -24,6 +24,10 @@
 #include "static_pressure_error.h"
 #include "air_density_rls.h"
 #include "D_GNSS_baseline.h"
+#include "GNSS_delay.h"
+#if INS_VEL_2ND_AHRS
+#include "AHRS_ins_vel.h"
+#endif
 
 // ---- environment stubs --------------------------------------------------
 EEPROM_file_system<LOWEST_UNUSED_EEPROM_ID> permanent_data_file;
@@ -826,6 +830,142 @@ static void test_D_GNSS_baseline( void)
   check( unset.get_body()[0] == 1.0f, "D-GNSS baseline: not configured = straight ahead");
 }
 
+// ---- age of the GNSS epochs from the IMU time stamps (GNSS_delay.h) -------
+
+static D_GNSS_coordinates_t epoch_at( int32_t time_of_day_ms)
+{
+  D_GNSS_coordinates_t c = {};
+  c.hour = time_of_day_ms / 3600000;
+  c.minute = time_of_day_ms / 60000 % 60;
+  c.second = time_of_day_ms / 1000 % 60;
+  c.nano = time_of_day_ms % 1000 * 1000000;
+  c.sat_fix_type = SAT_FIX;
+  return c;
+}
+
+static void test_GNSS_delay_deviation( void)
+{
+  const int32_t day = 86400000, noon = 43200000;
+  D_GNSS_coordinates_t c = epoch_at( noon);
+  check( GNSS_delay_deviation_ms( 2 * day + noon + 13, c) == 0, "GNSS delay: mean age");
+  check( GNSS_delay_deviation_ms( 2 * day + noon + 20, c) == 7, "GNSS delay: late epoch");
+  check( GNSS_delay_deviation_ms( 2 * day + noon + 4, c) == -9, "GNSS delay: early epoch");
+  check( GNSS_delay_deviation_ms( 3 * day + 10, epoch_at( day - 5)) == 2, "GNSS delay: across midnight");
+  check( GNSS_delay_deviation_ms( 10, epoch_at( day - 5)) == 2, "GNSS delay: across the end of the week");
+  c.nano = -4000000; // u-blox: nano may be negative
+  check( GNSS_delay_deviation_ms( noon + 13, c) == 4, "GNSS delay: negative nano");
+  c = epoch_at( noon);
+  check( GNSS_delay_deviation_ms( 0, c) == 0, "GNSS delay: clock not yet set");
+  check( GNSS_delay_deviation_ms( noon + 500, c) == 0, "GNSS delay: clock far off");
+  check( GNSS_delay_deviation_ms( noon - 10, c) == 0 && GNSS_delay_deviation_ms( noon, c) == 0,
+	 "GNSS delay: made-up time stamps of old logs");
+}
+
+//! 10 Hz epochs, arriving +-6 ms scattered, taken at the next 100 Hz IMU sample and used one
+//! sample later, as in the firmware. The epochs drift slowly against the IMU samples.
+//! Midnight falls into the run.
+struct GNSS_arrival_simulation
+{
+  enum { DELAY = 70, RECEIVER_LATENCY = DELAY - 15}; // 15 ms = 5 ms mean wait + 10 ms to the next update
+  float epoch, reception;	// ms
+  unsigned seed;
+  int deviation;		//!< of the epoch returned by take(), ms
+
+  GNSS_arrival_simulation( void) : epoch( 0.0f), reception( RECEIVER_LATENCY), seed( 4711), deviation( 0) {}
+
+  //! @return true if an epoch has arrived since the last IMU sample, epoch_time = its time / ms
+  bool take( unsigned IMU_time, float & epoch_time)
+  {
+    if( reception > (float)IMU_time)
+      return false;
+    epoch_time = epoch;
+    const int32_t start = 86400000 - 40000; // time of day at the start
+    // the clock is set 8 ms ahead of the epoch at the mean reception: it lags by the rest of the latency
+    deviation = GNSS_delay_deviation_ms( 3 * 86400000 + start + (int32_t)IMU_time - ( RECEIVER_LATENCY - 8),
+					 epoch_at( ( start + (int32_t)( epoch + 0.5f)) % 86400000));
+    epoch += 100.01f;
+    seed = seed * 1103515245u + 12345u;
+    reception = epoch + RECEIVER_LATENCY + 12.0f * (float)( ( seed >> 8) & 0xffff) / 65536.0f - 6.0f;
+    return true;
+  }
+};
+
+//! acceleration up to 5 m/s^2, period 10 s
+static const float SWING_OMEGA = 0.628318f, SWING_VELOCITY = 5.0f / 0.628318f;
+static float swing_velocity( float ms) { return SWING_VELOCITY * sinf( SWING_OMEGA * 0.001f * ms); }
+static float swing_position( float ms) { return - SWING_VELOCITY / SWING_OMEGA * cosf( SWING_OMEGA * 0.001f * ms); }
+
+//! @return rms velocity error, m/s
+static float vertical_velocity_error( bool use_timestamps)
+{
+  KalmanVario_UDU_t filter;
+  filter.set_GNSS_delay_ms( GNSS_arrival_simulation::DELAY);
+  GNSS_arrival_simulation GNSS;
+  float sum = 0.0f, epoch = 0.0f;
+  unsigned count = 0;
+  bool GNSS_new = false;
+  for( unsigned t = 10; t <= 120000; t += 10)
+    {
+      float a = ( swing_velocity( t) - swing_velocity( t - 10)) * 100.0f;
+      filter.update( a - GRAVITY, GNSS_new, true, swing_position( epoch), swing_velocity( epoch), 0.1f,
+		     use_timestamps ? GNSS.deviation : 0);
+      if( t > 30000)
+	{
+	  sum += SQR( filter.get_x( KalmanVario_UDU_t::VELOCITY_DOWN) - swing_velocity( t));
+	  ++count;
+	}
+      GNSS_new = GNSS.take( t, epoch);
+    }
+  return sqrtf( sum / count);
+}
+
+#if INS_VEL_2ND_AHRS
+//! level, accelerating to the north and back @return rms velocity error, m/s
+static float horizontal_velocity_error( bool use_timestamps)
+{
+  static AHRS_ins_vel_t ahrs; // too large for the stack of the target
+  ahrs.tune();
+  ahrs.restart( 0.0f, 0.0f, 0.0f, float3vector(), 0.5f, 0.05f);
+  GNSS_arrival_simulation GNSS;
+  float3vector zero, acc, velocity;
+  acc[DOWN] = - GRAVITY;
+  GNSS_noise_t noise = {};
+  float sum = 0.0f, epoch = 0.0f;
+  unsigned count = 0;
+  bool GNSS_new = false;
+  for( unsigned t = 10; t <= 120000; t += 10)
+    {
+      acc[FRONT] = ( swing_velocity( t) - swing_velocity( t - 10)) * 100.0f;
+      velocity[NORTH] = swing_velocity( epoch);
+      ahrs.update( zero, acc, zero, zero, false, velocity, 0.1f, noise, GNSS_new, 0.0f, false, false,
+		   use_timestamps ? GNSS.deviation : 0);
+      if( t > 30000)
+	{
+	  sum += SQR( ahrs.get_velocity()[NORTH] - swing_velocity( t));
+	  ++count;
+	}
+      GNSS_new = GNSS.take( t, epoch);
+    }
+  return sqrtf( sum / count);
+}
+#endif
+
+static void test_GNSS_delay_from_timestamps( void)
+{
+  setup_default_configuration();
+
+  float fixed = vertical_velocity_error( false), measured = vertical_velocity_error( true);
+  printf( "GNSS delay, vertical channel: velocity error rms %.4f m/s fixed delay, %.4f m/s from time stamps\n",
+	  (double)fixed, (double)measured);
+  check( measured < 0.5f * fixed, "GNSS delay: vertical velocity error at least halved");
+#if INS_VEL_2ND_AHRS
+  fixed = horizontal_velocity_error( false), measured = horizontal_velocity_error( true);
+  printf( "GNSS delay, ins_vel: velocity error rms %.4f m/s fixed delay, %.4f m/s from time stamps\n",
+	  (double)fixed, (double)measured);
+  check( measured < 0.5f * fixed, "GNSS delay: ins_vel velocity error at least halved");
+#endif
+}
+
 int main( void)
 {
   test_eeprom_file_system();
@@ -842,6 +982,11 @@ int main( void)
   test_static_pressure_error();
   test_air_density_rls();
   test_D_GNSS_baseline();
+  if( GNSS_DELAY_FROM_TIMESTAMP)
+    {
+      test_GNSS_delay_deviation();
+      test_GNSS_delay_from_timestamps();
+    }
 
   printf( "%u checks, %u failed\n", checks, failures);
   return failures == 0 ? 0 : 1;
